@@ -1,0 +1,258 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { cloud, Failure, type Graph, validName } from "./roam.ts";
+import { requireInput, reference } from "./input.ts";
+
+type Credential = { name: string; slot: string };
+type Entry = Credential & { id: string; scopes: string[]; checked: number };
+type Manifest = { version: 2; revision: number; entries: Entry[]; pending: Credential[] };
+type Body = Record<string, unknown>;
+export type Vault = {
+  get: (entry: Credential) => Promise<string>;
+  put: (entry: Credential, token: string) => Promise<void>;
+  clear: (entry: Credential) => Promise<void>;
+};
+function keyring(op: string, entry: Credential, token?: string): Promise<string> {
+  const attributes = ["service", "roam-chat-context-v2", "graph", entry.name, "slot", entry.slot];
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      "secret-tool",
+      [op, ...(op === "store" ? ["--label=Roam Chat Context (" + entry.name + ")"] : []), ...attributes],
+      { timeout: 15000, maxBuffer: 8192, encoding: "utf8" },
+      (err, out) => {
+        if (err) reject(new Failure(423, "locked"));
+        else resolve(out.trim());
+      },
+    );
+    child.stdin?.on("error", () => reject(new Failure(423, "locked")));
+    child.stdin?.end(token ?? "");
+  });
+}
+export const desktopVault: Vault = {
+  get: (entry) => keyring("lookup", entry),
+  put: async (entry, token) => {
+    await keyring("store", entry, token);
+  },
+  clear: async (entry) => {
+    await keyring("clear", entry);
+  },
+};
+export function atomic(path: string, data: unknown) {
+  const temp = path + "." + randomUUID();
+  try {
+    writeFileSync(temp, JSON.stringify(data), { flag: "wx", mode: 0o600, flush: true });
+    renameSync(temp, path);
+  } finally {
+    try {
+      unlinkSync(temp);
+    } catch {}
+  }
+}
+export function validScope(scope: unknown): scope is string {
+  if (typeof scope !== "string" || scope.length > 512) return false;
+  try {
+    const value = JSON.parse(scope);
+    return (
+      Array.isArray(value) &&
+      value.length === 2 &&
+      value.every((s) => typeof s === "string" && s.trim()) &&
+      JSON.stringify(value) === scope
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function verify(graph: Graph, signal: AbortSignal) {
+  const marker = "t3-check-" + randomUUID();
+  await graph.resolve(
+    [
+      { kind: "page", title: marker },
+      { kind: "block", uid: marker },
+    ],
+    signal,
+  );
+  await graph.search("page", marker, signal);
+}
+export function parseToken(value: unknown) {
+  requireInput(typeof value === "string");
+  const token = value.trim().replace(/^Bearer\s+/i, "");
+  requireInput(/^roam-graph-token-[\w-]{1,1024}$/.test(token));
+  return token;
+}
+
+export function openCatalog(dir: string, vault: Vault, create = cloud) {
+  const file = join(dir, "graphs.json");
+  let db: Manifest;
+  try {
+    db = JSON.parse(readFileSync(file, "utf8"));
+    requireInput(
+      db.version === 2 &&
+        Array.isArray(db.entries) &&
+        Array.isArray(db.pending) &&
+        Number.isSafeInteger(db.revision),
+    );
+    for (const row of db.entries)
+      requireInput(
+        validName(row.name) && typeof row.id === "string" && row.scopes.every(validScope),
+      );
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid graph catalog");
+    db = { version: 2, revision: 0, entries: [], pending: [] };
+  }
+  let changing = false;
+  const current = new Map<string, AbortController>();
+  const metadata = (e: Entry) => ({ name: e.name, id: e.id });
+  function list() {
+    return {
+      revision: db.revision,
+      cleanup: db.pending.length,
+      graphs: db.entries.map((e) => ({ ...metadata(e), scopes: e.scopes, checked: e.checked })),
+    };
+  }
+  function commit(next: Manifest) {
+    atomic(file, next);
+    db = next;
+  }
+  function changed(entries: Entry[], pending = db.pending) {
+    commit({ ...db, entries, pending, revision: db.revision + 1 });
+    for (const controller of current.values()) controller.abort();
+    current.clear();
+  }
+  async function cleanup() {
+    for (const ref of db.pending) {
+      try {
+        await vault.clear(ref);
+      } catch {
+        continue;
+      }
+      commit({
+        ...db,
+        pending: db.pending.filter((e) => e.slot !== ref.slot || e.name !== ref.name),
+      });
+    }
+  }
+  async function load(entry: Credential) {
+    return create(entry.name, await vault.get(entry));
+  }
+  // Never infer project authorization from a keyring entry or the order of the graph list.
+  async function manage(body: Body, signal: AbortSignal) {
+    const { action, id, revision } = body;
+    if (action === "list") return list();
+    if (changing || revision !== db.revision) throw new Failure(409, "stale");
+    changing = true;
+    try {
+      if (action === "cleanup") {
+        await cleanup();
+        return list();
+      }
+      const old = db.entries.find((e) => e.id === id);
+      if (id !== undefined && !old) throw new Failure(409, "stale");
+      if (action === "remove" && old) {
+        changed(
+          db.entries.filter((e) => e !== old),
+          [...db.pending, { name: old.name, slot: old.slot }],
+        );
+        await cleanup();
+        return list();
+      }
+      if (action === "grant" && old) {
+        const { scope, enabled } = body;
+        requireInput(validScope(scope) && typeof enabled === "boolean");
+        const scopes = old.scopes.filter((s) => s !== scope);
+        if (enabled) scopes.push(scope);
+        changed(db.entries.map((e) => (e === old ? { ...e, scopes } : e)));
+        return list();
+      }
+      requireInput(action === "test" || action === "save");
+      const name = old?.name ?? body.name;
+      requireInput(
+        typeof name === "string" && validName(name) && (!old || !body.name || name === body.name),
+      );
+      if (!old && db.entries.some((e) => e.name === name)) throw new Failure(409, "duplicate");
+      const token = action === "test" && old && body.token === undefined
+        ? await vault.get(old)
+        : parseToken(body.token);
+      await verify(create(name, token), signal);
+      signal.throwIfAborted();
+      if (action === "test") return list();
+      const entry: Entry = {
+        name,
+        id: old?.id ?? randomBytes(9).toString("base64url"),
+        slot: randomUUID(),
+        scopes: old?.scopes ?? [],
+        checked: Date.now(),
+      };
+      if (!old && body.scope !== undefined) {
+        requireInput(validScope(body.scope));
+        entry.scopes = [body.scope];
+      }
+      // Record a pending slot before writing. A crash must not replace a good key.
+      if (action === "save") {
+        const ref = { name, slot: entry.slot };
+        commit({ ...db, pending: [...db.pending, ref] });
+        try {
+          await vault.put(ref, token);
+          if ((await vault.get(ref)) !== token) throw new Failure(423, "locked");
+          signal.throwIfAborted();
+        } catch (err) {
+          await cleanup();
+          throw err;
+        }
+      }
+      const pending = db.pending.filter((e) => e.slot !== entry.slot || e.name !== entry.name);
+      if (old) pending.push({ name, slot: old.slot });
+      changed(
+        old ? db.entries.map((e) => (e === old ? entry : e)) : [...db.entries, entry],
+        pending,
+      );
+      await cleanup();
+      return list();
+    } finally {
+      changing = false;
+    }
+  }
+  function access(scope: string) {
+    requireInput(validScope(scope));
+    return {
+      revision: db.revision,
+      graphs: db.entries.filter((e) => e.scopes.includes(scope)).map(metadata),
+    };
+  }
+  async function read(scope: string, revision: number, body: Body, signal: AbortSignal) {
+    const entry = db.entries.find((e) => e.id === body.id);
+    if (revision !== db.revision) throw new Failure(409, "stale");
+    if (!entry?.scopes.includes(scope)) throw new Failure(403, "forbidden");
+    if (!current.has(entry.id)) current.set(entry.id, new AbortController());
+    signal = AbortSignal.any([signal, current.get(entry.id)!.signal]);
+    const graph = await load(entry);
+    signal.throwIfAborted();
+    let hits;
+    if (body.action === "search") {
+      const { kind, fragment } = body;
+      requireInput(
+        (kind === "block" || kind === "page") &&
+          typeof fragment === "string" &&
+          fragment.trim().length >= 2 &&
+          fragment.length <= 160,
+      );
+      hits = (await graph.search(kind, fragment, signal))
+        .slice(0, 8)
+        .map((hit) => ({ ...hit, text: hit.text.slice(0, 200) }));
+    } else {
+      requireInput(
+        body.action === "resolve" &&
+          Array.isArray(body.refs) &&
+          body.refs.length > 0 &&
+          body.refs.length <= 50,
+      );
+      hits = await graph.resolve(body.refs.map(reference), signal);
+    }
+    if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
+    return { hits };
+  }
+  return { manage, access, read, list };
+}
+export type Catalog = ReturnType<typeof openCatalog>;

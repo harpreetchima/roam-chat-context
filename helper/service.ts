@@ -1,0 +1,21 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { desktopVault, openCatalog } from "./catalog.ts";
+import { listenV2 } from "./listener.ts";
+import { connectorPort } from "./wire.ts";
+process.umask(0o077);
+const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "roam-chat-context");
+const code = join(process.env.XDG_RUNTIME_DIR!, "roam-chat-context", "authorize");
+mkdirSync(dir, { recursive: true, mode: 0o700 });
+const catalog = openCatalog(dir, desktopVault);
+const listener = await listenV2(catalog, dir, {
+  port: connectorPort,
+  onCode: (value) => {
+    rmSync(code, { force: true });
+    if (value) writeFileSync(code, value, { flag: "wx", mode: 0o600 });
+  },
+});
+process.on("SIGUSR1", () => void listener.issue());
+process.on("SIGTERM", () => void listener.close());
+writeFileSync(join(process.env.XDG_RUNTIME_DIR!, "roam-chat-context", "ready"), "2");

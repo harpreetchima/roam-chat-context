@@ -1,0 +1,171 @@
+import { OrchestrationMessageContext } from "@t3tools/contracts";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import * as Schema from "effect/Schema";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { splitPromptIntoComposerSegments } from "../composer-editor-mentions";
+import { fits, prepare, applyCatalog, currentChoice, search, sessionFor } from "./client";
+import * as transport from "./transport";
+import { linkFor, readSnapshot, references, snapshot, triggerAt, type RoamHit } from "./references";
+
+const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
+const demo: RoamHit = {
+  graph: "Demo",
+  kind: "block",
+  uid: "TEST-0001",
+  title: "Venue notes",
+  text: "Confirm by Friday.",
+};
+const other: RoamHit = { ...demo, graph: "Other", text: "Confirm by Monday." };
+const page: RoamHit = { graph: "Demo", kind: "page", uid: "DEMO-PG01", title: "Page A", text: "" };
+const scope = "local-project";
+const read = vi.spyOn(transport, "read");
+const manage = vi.spyOn(transport, "manage");
+vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => true } });
+const storage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (k: string) => storage.get(k),
+  setItem: (k: string, v: string) => storage.set(k, v),
+});
+function configure(names: string[]) {
+  const data = {
+    graphs: names.map((name) => ({ name, id: "legacy-" + name, scopes: [scope], checked: 1 })),
+    revision: 1,
+    cleanup: 0,
+  };
+  vi.mocked(manage).mockResolvedValue(data);
+  applyCatalog(data);
+}
+afterEach(() => {
+  configure([]);
+  vi.resetAllMocks();
+});
+it("supports multiword triggers and leaves escaped, closed and fenced syntax alone", () => {
+  for (const [text, kind, query] of [
+    ["Ask [[Pag", "roam-page", "Pag"],
+    ["((confirm the ven", "roam-block", "confirm the ven"],
+  ] as const) {
+    expect(triggerAt(text, text.length)).toMatchObject({
+      kind,
+      query,
+      rangeStart: text.length - query.length - 2,
+      rangeEnd: text.length,
+    });
+  }
+  for (const text of [
+    "[[Page A]]",
+    "\\((not",
+    "{{embed: ((not",
+    "~~~\n((not",
+    "[alias](((TEST-0001)))",
+    "/help",
+    "@path",
+  ])
+    expect(triggerAt(text, text.length)).toBeNull();
+});
+it("skips literal examples, links, aliases and embeds while keeping ordinary sources", () => {
+  const text =
+    "[[Page A]] [see](((TEST-0001))) {{embed: ((TEST-0001))}} \\((TEST-0001)) \x60((TEST-0001))\x60 ((TEST-0001))\n~~~\n((TEST-0001))\n~~~";
+  expect(references(text).map((r) => r.source)).toEqual(["[[Page A]]", "((TEST-0001))"]);
+});
+it("persists a second graph selection as a single native editor chip", () => {
+  const selected = linkFor(other);
+  expect(selected).not.toContain(other.text);
+  expect(
+    splitPromptIntoComposerSegments(selected).filter((s) => s.type === "context-reference"),
+  ).toHaveLength(1);
+  expect(references(JSON.parse(JSON.stringify(selected)))).toMatchObject([
+    { graph: "Other", uid: other.uid },
+  ]);
+  expect(references(linkFor({ ...other, uid: "custom-1" }))[0]?.uid).toBe("custom-1");
+});
+it("round trips provider input and rendered history, deduplicating by graph and UID", () => {
+  const text = "What? ((TEST-0001)) and " + linkFor(other) + " plus [[Page A]] and ((TEST-0001))";
+  const output = snapshot(
+    text,
+    references(text).map((r) => ({ ...r, graph: r.graph ?? "Demo" })),
+    [demo, other, page],
+  );
+  const context = decodeContext(
+    JSON.parse(JSON.stringify({ version: 1, records: output.records })),
+  );
+  expect(context.records.map(readSnapshot)).toEqual([demo, other, page]);
+  const projected = projectComposerContextForProvider({
+    text: output.text,
+    records: context.records,
+  });
+  expect(projected.split(demo.text)).toHaveLength(2);
+  expect(projected.split(other.text)).toHaveLength(2);
+  expect(output.text).not.toContain(other.text);
+  expect(references(output.text)).toHaveLength(4);
+  expect(fits(output.text, context.records)).toBe(true);
+  expect(fits("a".repeat(120001), context.records)).toBe(false);
+});
+it("blocks unavailable sources and a disabled graph without falling back", async () => {
+  expect(() => prepare(scope, linkFor(other), "codex", true)).toThrow();
+  expect(prepare(scope, "((TEST-0001))", "codex", true)).toBeNull();
+  configure(["Demo"]);
+  expect(() => prepare(scope, linkFor(demo), "other", true)).toThrow();
+  expect(() => prepare(scope, linkFor(demo), "codex", false)).toThrow();
+  expect(() => prepare("other-project", linkFor(other), "codex", true)).toThrow();
+  await expect(prepare(scope, linkFor(other), "claudeAgent", true)).rejects.toThrow();
+  expect(() => snapshot(linkFor(other), references(linkFor(other)), [demo])).toThrow();
+});
+it("refreshes on resend, leaves queued data immutable and discards late results on disconnect", async () => {
+  configure(["Demo"]);
+  let text = "original";
+  const fetcher = vi.mocked(read).mockImplementation(async () => ({ hits: [{ ...demo, text }] }));
+  const input = "((TEST-0001)) and ((TEST-0001))";
+  const first = await prepare(scope, input, "codex", true);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  text = "updated";
+  const next = await prepare(scope, first!.text, "claudeAgent", true);
+  expect(readSnapshot(first!.records[0])?.text).toBe("original");
+  expect(readSnapshot(next!.records[0])?.text).toBe("updated");
+  const pending = prepare(scope, input, "codex", true);
+  configure([]);
+  await expect(pending).rejects.toThrow();
+});
+it.each(["collision", "incomplete"])(
+  "asks just once for repeated pasted references with %s",
+  async (mode) => {
+    configure(["Other", "Demo"]);
+    vi.mocked(read).mockImplementation(async (_, body) => {
+      const { id, refs } = JSON.parse(JSON.stringify(body));
+      expect(refs).toHaveLength(1);
+      if (id === "legacy-Demo" && mode === "incomplete") throw new Error("offline");
+      return { hits: [id === "legacy-Demo" ? demo : other] };
+    });
+    const pending = prepare(scope, "((TEST-0001)) and ((TEST-0001))", "codex", true);
+    await vi.waitFor(() => expect(currentChoice()).not.toBeNull());
+    const choice = currentChoice()!;
+    expect(choice.failed).toEqual(mode === "collision" ? [] : ["Demo"]);
+    choice.finish(choice.matches.find((h) => h.graph === "Other"));
+    const result = await pending;
+    expect(result?.records.map(readSnapshot)).toEqual([other]);
+    expect(read).toHaveBeenCalledTimes(2);
+  },
+);
+it("merges by rank despite delayed results and reports unavailable graphs", async () => {
+  configure(["Other", "Demo", "Offline"]);
+  const fast = Promise.withResolvers<void>();
+  vi.mocked(read).mockImplementation(async (_, body) => {
+    const { id } = JSON.parse(JSON.stringify(body));
+    if (id === "legacy-Offline") throw new Error();
+    if (id === "legacy-Demo") await fast.promise;
+    else fast.resolve();
+    const h = id === "legacy-Demo" ? demo : other;
+    return { hits: [h, { ...h, uid: "TEST-0002" }] };
+  });
+  const result = await search(sessionFor(scope)!, "block", "test", AbortSignal.timeout(1000));
+  expect(result.hits.map((h) => h.graph)).toEqual(["Demo", "Other", "Demo", "Other"]);
+  expect(result.failed).toEqual(["Offline"]);
+});
+it("does not rebind an old chip when another connection uses the same graph name", async () => {
+  applyCatalog({
+    revision: 2,
+    cleanup: 0,
+    graphs: [{ name: "Demo", id: "different", scopes: [scope], checked: 1 }],
+  });
+  await expect(prepare(scope, linkFor(demo), "codex", true)).rejects.toThrow();
+  expect(read).not.toHaveBeenCalled();
+});

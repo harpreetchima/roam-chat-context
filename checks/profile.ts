@@ -1,0 +1,68 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync, globSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { once } from "node:events";
+import { spawn } from "node:child_process";
+import { demo } from "../helper/roam.ts";
+import { openCatalog, type Vault } from "../helper/catalog.ts";
+import { listenV2 } from "../helper/listener.ts";
+const checkout = process.env.T3_CHECKOUT;
+if (!checkout) throw new Error("Missing disposable checkout");
+const electron = join(checkout, "apps/desktop/node_modules/electron/dist/electron");
+const dir = mkdtempSync(join(tmpdir(), "roam-chat-context-test-"));
+try {
+  const script = join(dir, "transport.js");
+  const [esbuild] = globSync(join(checkout, "node_modules/.pnpm/esbuild@*/node_modules/esbuild/bin/esbuild"));
+  if (!esbuild) throw new Error("Missing esbuild for profile fixture");
+  const bundle = spawnSync(
+    esbuild,
+    [
+      join(checkout, "apps/web/src/roam/transport.ts"),
+      "--bundle",
+      "--platform=browser",
+      "--global-name=connector",
+      "--outfile=" + script,
+    ],
+    { stdio: "inherit" },
+  );
+  if (bundle.status !== 0) throw new Error("Fixture bundling failed");
+  const keys = new Map<string, string>();
+  const vault: Vault = {
+    get: async (e) => keys.get(e.slot)!,
+    put: async (e, k) => {
+      keys.set(e.slot, k);
+    },
+    clear: async (e) => {
+      keys.delete(e.slot);
+    },
+  };
+  const catalog = openCatalog(dir, vault, (name) => demo(name as "Demo" | "Other"));
+  for (const scheme of ["t3code", "t3code-dev"]) {
+    for (const phase of ["enroll", "restore"]) {
+      const server = await listenV2(catalog, dir, {
+        port: 0,
+        development: scheme === "t3code-dev",
+        onCode: (value) => {
+          if (value) writeFileSync(join(dir, "code"), value, { mode: 0o600 });
+        },
+      });
+      try {
+        if (phase === "enroll") await server.issue();
+        const env = { ...process.env };
+        delete env.ELECTRON_RUN_AS_NODE;
+        const child = spawn(
+          electron,
+          [resolve(import.meta.dirname, "profile.cjs"), dir, scheme, phase, String(server.port)],
+          { stdio: "inherit", env, timeout: 25000 },
+        );
+        const [status] = await once(child, "exit");
+        if (status !== 0) throw new Error("Profile check failed");
+      } finally {
+        await server.close();
+      }
+    }
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
