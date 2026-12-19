@@ -2,14 +2,14 @@
 
 ## [Unreleased]
 
-### Changed
-
-- On macOS and Linux, newly connected graphs include all current and future local projects by default. Exclude individual projects or turn the default off to select projects one at a time. Previously saved graphs keep their permissions until you enable the new option in **Project access**.
-
 ### Added
 
-- Apple silicon macOS support for the official T3 Code (Beta) v0.1.16 stable desktop. The installer verifies the signed app and bundled CLI, builds the shared frontend, stores graph keys in Keychain and runs the helper as a per-user LaunchAgent.
-- Manual macOS checks and same-version recovery, including disposable desktop pairing, reload and bundled fallback checks. Linux nightly discovery and opt-in scheduling remain available.
+- Run Roam Chat Context on Apple silicon with the signed **T3 Code (Beta) v0.1.16** stable app. The helper starts at login and stores graph keys in the macOS Keychain. [Mac setup and recovery](SETUP.md#macos-on-apple-silicon) covers the required app version and manual update checks. Other Mac builds are unsupported.
+
+### Changed
+
+- **New graphs are available to all current and future local projects by default** on macOS and Linux. To restrict a graph from the start, clear **All local projects by default** before saving it. Under [Project access](README.md#change-project-access), you can exclude individual projects or switch to an explicit list. Switching the default off clears local access until you select projects.
+- **Upgrading from 0.10.0 preserves existing graph permissions.** Save your drafts and run `./install.sh` from the updated checkout to upgrade the helper and frontend together. Enable the default separately for each existing graph you want to use across projects.
 
 ## [0.10.0] - 2026-12-19
 
