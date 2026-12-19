@@ -4,7 +4,7 @@ For a first installation and graph access, follow the [README](README.md). Run c
 
 ## macOS on Apple silicon
 
-Use the checkout containing the macOS port. The published v0.10.0 source archive predates it. This path expects the signed **/Applications/T3 Code (Beta).app** stable v0.1.16 on arm64. It checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the [pinned release](https://github.com/pingdotgg/t3code/tree/v0.1.16). The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
+Roam Chat Context 0.11.0 requires the signed **/Applications/T3 Code (Beta).app** stable v0.1.16 on arm64. It checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the [pinned release](https://github.com/pingdotgg/t3code/tree/v0.1.16). The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
 
 Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, two builds, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
 

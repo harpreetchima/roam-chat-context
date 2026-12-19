@@ -2,14 +2,18 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-19
+
 ### Added
 
-- Run Roam Chat Context on Apple silicon with the signed **T3 Code (Beta) v0.1.16** stable app. The helper starts at login and stores graph keys in the macOS Keychain. [Mac setup and recovery](SETUP.md#macos-on-apple-silicon) covers the required app version and manual update checks. Other Mac builds are unsupported.
+- Use Roam Chat Context on Apple silicon Macs with the signed **T3 Code (Beta) v0.1.16** stable app. The helper starts at login and stores graph keys in the macOS Keychain. [Mac setup and recovery](SETUP.md#macos-on-apple-silicon) covers manual update checks. Other Mac builds are unsupported.
 
 ### Changed
 
-- **New graphs are available to all current and future local projects by default** on macOS and Linux. To restrict a graph from the start, clear **All local projects by default** before saving it. Under [Project access](README.md#change-project-access), you can exclude individual projects or switch to an explicit list. Switching the default off clears local access until you select projects.
-- **Upgrading from 0.10.0 preserves existing graph permissions.** Save your drafts and run `./install.sh` from the updated checkout to upgrade the helper and frontend together. Enable the default separately for each existing graph you want to use across projects.
+- **New graphs are available to all current and future local projects by default** on macOS and Linux. To start with no projects enabled, clear **All local projects by default** before saving a graph.
+- In [Project access](README.md#change-project-access), exclude individual projects or switch to an explicit list. Turning the default off clears local access until you select projects. Turning it back on resets exclusions.
+
+**Upgrading from 0.10.0?** Save your drafts and run `./install.sh` from the updated checkout to upgrade the helper and frontend together. Existing graphs keep their permissions. Enable the default separately for each graph you want to share across local projects.
 
 ## [0.10.0] - 2026-12-19
 
@@ -28,5 +32,6 @@ The first standalone release of Roam Chat Context brings notes from hosted Roam 
 - Pair one desktop profile with the local helper and store each graph’s API key in the desktop keyring. New graphs start with no project access. [Grant access](README.md#connect-a-graph) separately for each project.
 - Revoke a project’s access to stop future reads from a graph. Previously cited text can remain in queued messages and chat history. See [data and removal](SETUP.md#data-and-removal) for credential cleanup.
 
-[Unreleased]: https://github.com/harpreetchima/roam-chat-context/compare/v0.10.0...main
+[Unreleased]: https://github.com/harpreetchima/roam-chat-context/compare/v0.11.0...main
+[0.11.0]: https://github.com/harpreetchima/roam-chat-context/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.10.0

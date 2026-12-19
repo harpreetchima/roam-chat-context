@@ -2,7 +2,7 @@
 
 Completed · Local source distribution verified December 17, 2026
 
-Prepared by Codex · Updated December 17, 2026
+Prepared by Codex · Updated December 19, 2026
 
 ## Overview
 
@@ -84,9 +84,11 @@ The user chooses when to install and trust the folder. Keep a verified installat
 
 ### Progress and decisions
 
+**December 19, 2026 · [0.11.0](CHANGELOG.md).** [PR #1](https://github.com/harpreetchima/roam-chat-context/pull/1) records the verification results for Apple silicon with T3 stable v0.1.16 and Linux x86-64 with T3 Nightly 6373.
+
 **Local project defaults.** The helper and desktop share [the project access check](helper/access.ts). A new graph defaults to one local environment and an initially empty exclusion list. Individual grants remain available when the default is off. Old catalogs without the new field keep their explicit grants, including an empty list. Exclusions are stored separately so an older helper cannot mistake them for grants. The desktop resolves sessions lazily for new projects and still reads the previous cache format. The helper rechecks every read and invalidates outstanding requests when the policy changes. Each build now contains 32 patched paths and 11 shared source files.
 
-**Unreleased macOS port.** The Apple silicon stable desktop [v0.1.16](https://github.com/pingdotgg/t3code/commit/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff) has the custom frontend bridge, desktop origin and bundled recovery used here. Its release commit, signed application archive and CLI match. Use the reviewed 6145 integration patch and existing overlay. Stable needs one extra React atom import in Settings. The remaining changes use the three-way merge, additive translation merge and regenerated route tree. The stable test baseline has 262 tests in twelve web suites. The Linux nightly baseline requires at least 266.
+**macOS support in 0.11.0.** The Apple silicon stable desktop [v0.1.16](https://github.com/pingdotgg/t3code/commit/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff) has the custom frontend bridge, desktop origin and bundled recovery used here. Its release commit, signed application archive and CLI match. Use the reviewed 6145 integration patch and existing overlay. Stable needs one extra React atom import in Settings. The remaining changes use the three-way merge, additive translation merge and regenerated route tree. The stable test baseline has 262 tests in twelve web suites. The Linux nightly baseline requires at least 266.
 
 [Mac setup](SETUP.md#macos-on-apple-silicon) describes the manual installation. [Desktop verification](updates/macos.py) checks the publisher, Gatekeeper, version, pinned app archive and CLI. [Sandbox profiles](updates/macos_sandbox.py) separate dependency downloads from local execution. Verification permits the loopback traffic needed for fixtures, denies existing listeners and the helper port, and blocks the normal Keychain and launchctl. Mac tests share the graphical session and use mock Chromium key storage. The packaged test redirects only the disposable renderer’s helper requests to an ephemeral synthetic graph. It checks loading, reloading, pairing, local defaults and opt-out, same-version fallback and bundled recovery before publication. The test-only outer sandbox remains in effect for Electron subprocesses.
 

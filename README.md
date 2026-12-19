@@ -20,7 +20,7 @@ A local helper searches your Roam graphs (collections of notes) through Roam’s
 
 ## Before you start
 
-This guide covers the **unreleased source**. The [0.10.0 release](https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.10.0) supports Linux only and requires individual project grants. [Existing connections keep their permissions](#change-project-access) when you upgrade.
+[Roam Chat Context 0.11.0](https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.11.0) supports two desktop configurations. [Existing graphs keep their permissions](#change-project-access) when you upgrade from 0.10.0.
 
 | Platform | Required T3 desktop | Frontend update checks |
 | --- | --- | --- |
@@ -35,14 +35,14 @@ You need Node.js 24 or newer, npm, Git, Python 3.11 or newer, internet access an
 
 ## Install
 
-Choose a permanent folder you own. The helper runs from there at login. If you already have the source, open a terminal in its root. Otherwise start with a fresh clone.
+Choose a permanent folder you own. The helper runs from there at login. Extract the [0.11.0 source archive](https://github.com/harpreetchima/roam-chat-context/archive/refs/tags/v0.11.0.tar.gz) and open a terminal in its root, or clone the release with Git.
 
 ```bash
-git clone https://github.com/harpreetchima/roam-chat-context.git ~/src/roam-chat-context
+git clone --branch v0.11.0 https://github.com/harpreetchima/roam-chat-context.git ~/src/roam-chat-context
 cd ~/src/roam-chat-context
 ```
 
-**Testing a pull request?** Switch to its branch now. On a Mac, confirm that `updates/mac.sh` exists before continuing. Follow the section for your platform, then run the connector scripts as your regular desktop user.
+Follow the section for your platform. Run the connector scripts as your regular desktop user.
 
 ### macOS on Apple silicon
 
