@@ -21,12 +21,12 @@ BASE = "v0.1.17-nightly.20261217.6360"
 PINS = {
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "fd06f191af4b380b0a3799764e7f065167db9d7534da9be647eb9f8fa9142911",
+        "d318b494dd44e5eb67a084baa37ebc887221fe3eeb2f77a451f1d7d1dbe6dd9f",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "2b2eacae8af682d8df008751f38a8f4eee43c3732d16d6f4d3812c38675feb45",
+        "7a1a0472e1db6fe7592741cbecfd14d2a904eda50d3a03d591354c82be704dc9",
         "6.3.1",
     ),
 }
@@ -176,7 +176,7 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=42):
+def paths(recipe, count=43):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
     if len(files) != count or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
@@ -277,6 +277,7 @@ OVERLAY = {
     )
 }
 OVERLAY[WEB + "roam/wire.ts"] = ROOT / "helper/wire.ts"
+OVERLAY[WEB + "roam/access.ts"] = ROOT / "helper/access.ts"
 
 
 def overlay(work):

@@ -37,7 +37,7 @@ function fixture(t: TestContext) {
     catalog.manage({ action, revision: catalog.list().revision, ...body }, signal());
   return { dir, keys, vault, source, catalog, change };
 }
-test("new keys start isolated, explicit assignments persist, and stale writes fail", async (t) => {
+test("explicit assignments persist and stale writes fail", async (t) => {
   const { dir, keys, vault, source, change, catalog } = fixture(t);
   await assert.rejects(change("import", { name: "Demo" }), /invalid-input/);
   const first = await change("save", { name: "Demo", token, scope });
@@ -180,7 +180,7 @@ test("native headers allow the handshake only, never unauthenticated reads", asy
   assert.equal(await post("/v1/pair", native), 404);
 });
 
-test("a fresh graph has no implicit project access and a new identity after removal", async (t) => {
+test("legacy saves without an environment stay restricted and removal changes identity", async (t) => {
   const { catalog, change } = fixture(t);
   const first = await change("save", { name: "Demo", token });
   const id = first.graphs[0].id;
@@ -191,4 +191,51 @@ test("a fresh graph has no implicit project access and a new identity after remo
   const second = await change("save", { name: "Demo", token });
   assert.notEqual(id, second.graphs[0].id);
   assert.equal(catalog.access(scope).graphs.length, 0);
+});
+
+test("local defaults cover future projects, with durable per-graph exclusions", async (t) => {
+  const { dir, vault, source, catalog, change } = fixture(t);
+  const environment = "local";
+  const future = JSON.stringify([environment, "future"]);
+  const remote = JSON.stringify(["remote", "project"]);
+  const first = await change("save", { name: "Demo", token, environment });
+  const id = first.graphs[0].id;
+  const search = { id, action: "search", kind: "page", fragment: "Pa" };
+  assert.equal(catalog.access(scope).graphs.length, 1);
+  assert.equal(catalog.access(future).graphs.length, 1);
+  assert.deepEqual(catalog.access(remote).graphs, []);
+  assert.equal((await catalog.read(future, first.revision, search, signal())).hits[0].title, "Page A");
+  for (const invalid of [remote, '["local",null]', '["local",""]', "local"]) {
+    await assert.rejects(catalog.read(invalid, first.revision, search, signal()), /forbidden/);
+  }
+  await change("grant", { id, scope, enabled: false });
+  await assert.rejects(catalog.read(scope, first.revision, search, signal()), /stale/);
+  await change("save", { id, token: token + "2" });
+  await change("save", { name: "Other", token, environment });
+  const restored = openCatalog(dir, vault, source);
+  assert.equal(restored.access(future).graphs.length, 2);
+  assert.deepEqual(restored.access(scope).graphs.map((g) => g.name), ["Other"]);
+  await assert.rejects(restored.read(scope, restored.list().revision, search, signal()), /forbidden/);
+  await change("grant", { id, scope, enabled: true });
+  assert.equal(catalog.access(scope).graphs.length, 2);
+});
+
+test("existing grants require opt-in, and a default can be switched back to selected projects", async (t) => {
+  const { catalog, change } = fixture(t);
+  const environment = "local";
+  const future = JSON.stringify([environment, "future"]);
+  const first = await change("save", { name: "Demo", token, scope });
+  const id = first.graphs[0].id;
+  assert.deepEqual(catalog.access(future).graphs, []);
+  for (const invalid of ["", null, 7, " ".repeat(2)]) {
+    await assert.rejects(change("grant", { id, environment: invalid, enabled: true }), /invalid-input/);
+  }
+  await assert.rejects(change("grant", { id, environment, scope, enabled: true }), /invalid-input/);
+  await change("grant", { id, environment, enabled: true });
+  assert.equal(catalog.access(future).graphs.length, 1);
+  await change("grant", { id, environment, enabled: false });
+  assert.deepEqual(catalog.access(scope).graphs, []);
+  await change("grant", { id, scope, enabled: true });
+  assert.equal(catalog.access(scope).graphs.length, 1);
+  assert.deepEqual(catalog.access(future).graphs, []);
 });

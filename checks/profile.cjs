@@ -96,7 +96,7 @@ async function probe({ port, phase, code }) {
       action: "save",
       name: "Other",
       token,
-      scope,
+      environment: "env",
       revision: state.revision,
     });
   const db = await new Promise((resolve) => {

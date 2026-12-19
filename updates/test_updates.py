@@ -160,8 +160,8 @@ class Changes(unittest.TestCase):
             if path.is_file()
         }
         sources = {str(path.relative_to(s.ROOT)) for path in s.OVERLAY.values()}
-        self.assertEqual(sources, files | {"helper/wire.ts"})
-        self.assertEqual(len(sources), 10)
+        self.assertEqual(sources, files | {"helper/wire.ts", "helper/access.ts"})
+        self.assertEqual(len(sources), 11)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
             s.git(work, "init", "-q")

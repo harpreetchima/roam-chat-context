@@ -111,20 +111,20 @@ def evidence(log):
             "useQueuedRunEdit.browser.test.tsx (19 tests)",
             "ChatView.browser.test.tsx (20 tests)",
             "ChatMarkdown.browser.test.tsx (70 tests)",
-            "roam/references.test.ts (10 tests)",
+            "roam/references.test.ts (11 tests)",
         ]
     suites = re.findall(r"Tests\s+(\d+) passed \((\d+)\)", text)
     helpers = re.search(r"(?:ℹ|#) pass (\d+)", text)
     if (
         not helpers
-        or int(helpers[1]) < 10
+        or int(helpers[1]) < 12
         or len(suites) != 2
         or any(a != b for a, b in suites)
         or int(suites[0][0]) < 6
         or (
-            int(suites[1][0]) != 261
+            int(suites[1][0]) != 262
             if sys.platform == "darwin"
-            else int(suites[1][0]) < 265
+            else int(suites[1][0]) < 266
         )
         or not all(m in text for m in markers)
     ):

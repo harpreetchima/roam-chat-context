@@ -6,6 +6,7 @@ export T3_CHECKOUT=$(cd "${T3_CHECKOUT:?Set T3_CHECKOUT to a disposable checkout
 cd "$root"
 node --test helper/*.test.ts
 cmp helper/wire.ts "$T3_CHECKOUT/apps/web/src/roam/wire.ts"
+cmp helper/access.ts "$T3_CHECKOUT/apps/web/src/roam/access.ts"
 node checks/profile.ts
 ./checks/replay.sh
 cd "$T3_CHECKOUT"

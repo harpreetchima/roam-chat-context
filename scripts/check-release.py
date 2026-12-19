@@ -25,6 +25,7 @@ TOP = {
     "package-lock.json",
 }
 REQUIRED = TOP | {
+    "helper/access.ts",
     "helper/keychain.swift",
     "checks/keychain.ts",
     "checks/isolation.cjs",

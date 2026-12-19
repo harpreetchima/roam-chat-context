@@ -78,7 +78,7 @@ index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..884f87d9054f0174d65a45a1c0ee3b3c
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..63a0c8f6019c0bbdff5eb07e850f66e1a974077b 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..238c2c0d0b42af5612237232bb9085b92f90d098 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
 @@ -9,6 +9,13 @@ import * as Stream from "effect/Stream";
@@ -95,7 +95,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..63a0c8f6019c0bbdff5eb07e850f66e1
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -438,6 +445,264 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -438,6 +445,279 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
@@ -129,7 +129,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..63a0c8f6019c0bbdff5eb07e850f66e1
 +      name,
 +      id: "legacy-" + name,
 +      checked: 1,
-+      scopes: [scopeOf(ENVIRONMENT_ID, PROJECT_ID)],
++      scopes: [],
++      allProjects: { environment: ENVIRONMENT_ID, excluded: [] },
 +    })),
 +  };
 +  vi.mocked(manageGraph).mockResolvedValue(catalog);
@@ -209,7 +210,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..63a0c8f6019c0bbdff5eb07e850f66e1
 +  }
 +});
 +
-+it("Roam Settings tests a masked key, adds a graph without implicit access and assigns one project", async () => {
++it("Roam Settings tests a masked key, defaults to local projects and excludes one project", async () => {
 +  await page.viewport(1400, 900);
 +  const thread = threadWithHistory("roam-settings", 1);
 +  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
@@ -232,20 +233,33 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..63a0c8f6019c0bbdff5eb07e850f66e1
 +    onTrackpadScrollEnd: () => () => {},
 +  });
 +  const sentinel = "roam-graph-token-test-sentinel";
-+  const scopes: string[] = [];
++  const excluded: string[] = [];
 +  let saved = false;
 +  vi.mocked(manageGraph).mockImplementation(async (body) => {
-+    const { action, name, token, scope, enabled } = JSON.parse(JSON.stringify(body));
++    const { action, name, token, scope, enabled, environment } = JSON.parse(JSON.stringify(body));
 +    if (action === "save" || action === "test") {
 +      expect(name).toBe("Other");
 +      if (token !== sentinel) throw new Error("reauthorize");
-+      if (action === "save") saved = true;
++      if (action === "save") {
++        expect(environment).toBe(ENVIRONMENT_ID);
++        saved = true;
++      }
 +    }
-+    if (action === "grant" && enabled) scopes.push(scope);
++    if (action === "grant" && !enabled) excluded.push(scope);
 +    return {
 +      revision: 1,
 +      cleanup: 0,
-+      graphs: saved ? [{ name: "Other", id: "other", checked: 1, scopes }] : [],
++      graphs: saved
++        ? [
++            {
++              name: "Other",
++              id: "other",
++              checked: 1,
++              scopes: [],
++              allProjects: { environment: ENVIRONMENT_ID, excluded },
++            },
++          ]
++        : [],
 +    };
 +  });
 +  await using _app = await render(<AppRoot router={router} />, { router: false });
@@ -270,15 +284,16 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..63a0c8f6019c0bbdff5eb07e850f66e1
 +  await activate("Test connection");
 +  await expect.element(page.getByText(/Other · Read access verified/)).toBeVisible();
 +  await activate("Save");
-+  await expect.element(page.getByText(/No projects selected/)).toBeVisible();
++  await expect.element(page.getByText(/All local projects/)).toBeVisible();
 +  expect(JSON.stringify([localStorage, sessionStorage, location.href])).not.toContain(sentinel);
-+  expect(scopes).toEqual([]);
++  expect(excluded).toEqual([]);
 +  await activate("Project access");
 +  const grant = page.getByRole("checkbox", { name: /render/ });
 +  await expect.element(grant).toBeEnabled();
++  await expect.element(grant).toBeChecked();
 +  (grant.element() as HTMLElement).focus();
 +  await userEvent.keyboard(" ");
-+  await vi.waitFor(() => expect(scopes).toEqual([scopeOf(ENVIRONMENT_ID, PROJECT_ID)]));
++  await vi.waitFor(() => expect(excluded).toEqual([scopeOf(ENVIRONMENT_ID, PROJECT_ID)]));
 +  await activate("Done");
 +  applyCatalog({ graphs: [], revision: 2, cleanup: 0 });
 +  vi.mocked(manageGraph).mockReset();
@@ -1278,10 +1293,10 @@ index 946a14eccb04bdf9d3e7c3842137c407fdb2f9d9..d210a9542eafb6eb591d4aa52bd238b3
  export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
  
 diff --git c/apps/web/src/i18n/translations/de.json w/apps/web/src/i18n/translations/de.json
-index 252d558cc470ac75105683a62620a73e1d216ad6..604d83e464f007f1a8025d15947e3c61a833686b 100644
+index 252d558cc470ac75105683a62620a73e1d216ad6..e2c63a2b4d4fe4319d338c8c3340ca477f1e293d 100644
 --- c/apps/web/src/i18n/translations/de.json
 +++ w/apps/web/src/i18n/translations/de.json
-@@ -23511,5 +23511,48 @@
+@@ -23511,5 +23511,52 @@
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
@@ -1322,20 +1337,24 @@ index 252d558cc470ac75105683a62620a73e1d216ad6..604d83e464f007f1a8025d15947e3c61
 +  "3ffb0aa93e2fe522": "Keine Graphen verbunden",
 +  "207d667d9366680c": "Keine Projekte ausgewählt",
 +  "9f1243b9b76c55ff": "Schlüsselbund muss noch bereinigt werden",
-+  "b81a1836c019a69c": "Schreibgeschützten Schlüssel verwenden. Nach dem Speichern Projekte auswählen.",
++  "8e9942087cc649d5": "Standardmäßig alle lokalen Projekte",
++  "96991702a832147c": "Alle lokalen Projekte",
++  "dfd684d60f9223dd": "Alle lokalen Projekte außer",
++  "1ddbbd18f7725f62": "Verwende einen Schlüssel mit Lesezugriff. Die Voreinstellung gilt auch für zukünftige lokale Projekte.",
++  "b205a79bcaa8acb1": "Verwende einen Schlüssel mit Lesezugriff. Der Projektzugriff bleibt unverändert.",
++  "45a3aea5baf5fa71": "Die Voreinstellung gilt auch für zukünftige Projekte. Entferne das Häkchen, um Projekte auszuschließen. Deaktiviere die Voreinstellung, um den lokalen Zugriff zurückzusetzen und Projekte einzeln auszuwählen.",
 +  "ab3b5821f7c49de0": "Entfernt lokalen Zugriff. Schlüssel separat in Roam widerrufen.",
 +  "1ce3aa2f43b11d84": "Gespeicherte Schlüssel und Chatverlauf bleiben erhalten.",
-+  "6ae04e43733b99a2": "Nur ausgewählte Projekte können diesen Graphen durchsuchen.",
 +  "c404674ac931b4cd": "Verbinde…",
 +  "2a55fa32c3095a2a": "Graphname",
 +  "c7db973da64b6215": "Keine Projekte ausgewählt",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/en.json w/apps/web/src/i18n/translations/en.json
-index f5f51536d8adc5145d0570154d1c7336c37be2cc..704ec5dbf0a235f8457912ad972eecf94575c587 100644
+index f5f51536d8adc5145d0570154d1c7336c37be2cc..ed499a11f38c88c4ffda5e1e9911e0af4330be63 100644
 --- c/apps/web/src/i18n/translations/en.json
 +++ w/apps/web/src/i18n/translations/en.json
-@@ -23140,5 +23140,48 @@
+@@ -23140,5 +23140,52 @@
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
@@ -1376,20 +1395,24 @@ index f5f51536d8adc5145d0570154d1c7336c37be2cc..704ec5dbf0a235f8457912ad972eecf9
 +  "3ffb0aa93e2fe522": "No graphs connected",
 +  "207d667d9366680c": "No projects selected",
 +  "9f1243b9b76c55ff": "Keyring cleanup pending",
-+  "b81a1836c019a69c": "Use a read-only key. Choose projects after saving.",
++  "8e9942087cc649d5": "All local projects by default",
++  "96991702a832147c": "All local projects",
++  "dfd684d60f9223dd": "All local projects except",
++  "1ddbbd18f7725f62": "Use a read-only key. The default includes future local projects.",
++  "b205a79bcaa8acb1": "Use a read-only key. Project access stays the same.",
++  "45a3aea5baf5fa71": "The default includes future projects. Uncheck projects to exclude them. Turn off the default to clear local access and choose projects individually.",
 +  "ab3b5821f7c49de0": "Removes local access. Revoke the key in Roam separately.",
 +  "1ce3aa2f43b11d84": "Saved keys and chat history will remain.",
-+  "6ae04e43733b99a2": "Only selected projects can search this graph.",
 +  "c404674ac931b4cd": "Connecting…",
 +  "2a55fa32c3095a2a": "Graph name",
 +  "c7db973da64b6215": "No projects selected",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/es.json w/apps/web/src/i18n/translations/es.json
-index 2711151b514eab663632984707343cc399da88ef..ca11703919b9c9dba23238227eb9085bbbc0a21a 100644
+index 2711151b514eab663632984707343cc399da88ef..a44fc17dfb92ec1fca987c63d7a124ef0ec7cb3c 100644
 --- c/apps/web/src/i18n/translations/es.json
 +++ w/apps/web/src/i18n/translations/es.json
-@@ -23440,5 +23440,48 @@
+@@ -23440,5 +23440,52 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
@@ -1430,20 +1453,24 @@ index 2711151b514eab663632984707343cc399da88ef..ca11703919b9c9dba23238227eb9085b
 +  "3ffb0aa93e2fe522": "No hay grafos conectados",
 +  "207d667d9366680c": "No hay proyectos seleccionados",
 +  "9f1243b9b76c55ff": "Limpieza del llavero pendiente",
-+  "b81a1836c019a69c": "Usa una clave de solo lectura. Elige proyectos tras guardar.",
++  "8e9942087cc649d5": "Todos los proyectos locales por defecto",
++  "96991702a832147c": "Todos los proyectos locales",
++  "dfd684d60f9223dd": "Todos los proyectos locales excepto",
++  "1ddbbd18f7725f62": "Usa una clave de solo lectura. Se incluyen los futuros proyectos locales por defecto.",
++  "b205a79bcaa8acb1": "Usa una clave de solo lectura. El acceso de los proyectos no cambia.",
++  "45a3aea5baf5fa71": "Se incluyen los futuros proyectos por defecto. Desmarca los que quieras excluir. Desactiva esta opción para quitar el acceso local y elegir proyectos individualmente.",
 +  "ab3b5821f7c49de0": "Elimina el acceso local. Revoca la clave en Roam por separado.",
 +  "1ce3aa2f43b11d84": "Se conservarán las claves guardadas y el historial del chat.",
-+  "6ae04e43733b99a2": "Solo los proyectos seleccionados pueden buscar en este grafo.",
 +  "c404674ac931b4cd": "Conectando…",
 +  "2a55fa32c3095a2a": "Nombre del grafo",
 +  "c7db973da64b6215": "No hay proyectos seleccionados",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/fr.json w/apps/web/src/i18n/translations/fr.json
-index f571288b06ede5f51def7fa3c031e244dd585716..c8abb91b4ce6d5023238a477f68daf1b51db01e9 100644
+index f571288b06ede5f51def7fa3c031e244dd585716..4e92b5389f44cd70b87e000e5d22b5222219b247 100644
 --- c/apps/web/src/i18n/translations/fr.json
 +++ w/apps/web/src/i18n/translations/fr.json
-@@ -23548,5 +23548,48 @@
+@@ -23548,5 +23548,52 @@
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
    "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
@@ -1484,20 +1511,24 @@ index f571288b06ede5f51def7fa3c031e244dd585716..c8abb91b4ce6d5023238a477f68daf1b
 +  "3ffb0aa93e2fe522": "Aucun graphe connecté",
 +  "207d667d9366680c": "Aucun projet sélectionné",
 +  "9f1243b9b76c55ff": "Nettoyage du trousseau en attente",
-+  "b81a1836c019a69c": "Utilisez une clé en lecture seule. Sélectionnez les projets après l’enregistrement.",
++  "8e9942087cc649d5": "Tous les projets locaux par défaut",
++  "96991702a832147c": "Tous les projets locaux",
++  "dfd684d60f9223dd": "Tous les projets locaux sauf",
++  "1ddbbd18f7725f62": "Utilisez une clé en lecture seule. Les futurs projets locaux sont inclus par défaut.",
++  "b205a79bcaa8acb1": "Utilisez une clé en lecture seule. L’accès des projets reste inchangé.",
++  "45a3aea5baf5fa71": "Les futurs projets sont inclus par défaut. Décochez les projets à exclure. Désactivez cette option pour supprimer les accès locaux et sélectionner les projets un par un.",
 +  "ab3b5821f7c49de0": "Supprime l’accès local. Révoquez la clé séparément dans Roam.",
 +  "1ce3aa2f43b11d84": "Les clés enregistrées et l’historique seront conservés.",
-+  "6ae04e43733b99a2": "Seuls les projets sélectionnés peuvent effectuer des recherches dans ce graphe.",
 +  "c404674ac931b4cd": "Connexion…",
 +  "2a55fa32c3095a2a": "Nom du graphe",
 +  "c7db973da64b6215": "Aucun projet sélectionné",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/ja.json w/apps/web/src/i18n/translations/ja.json
-index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..af88f3cfbf426a75c5f0ca4b9eab6bd2057cc252 100644
+index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..59aa2f56abf002f05903d58c10524f223c9d50a2 100644
 --- c/apps/web/src/i18n/translations/ja.json
 +++ w/apps/web/src/i18n/translations/ja.json
-@@ -22401,5 +22401,48 @@
+@@ -22401,5 +22401,52 @@
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
    "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
@@ -1538,20 +1569,24 @@ index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..af88f3cfbf426a75c5f0ca4b9eab6bd2
 +  "3ffb0aa93e2fe522": "接続中のグラフはありません",
 +  "207d667d9366680c": "プロジェクト未選択",
 +  "9f1243b9b76c55ff": "キーリングの整理待ち",
-+  "b81a1836c019a69c": "読み取り専用キーを使用し、保存後にプロジェクトを選択してください。",
++  "8e9942087cc649d5": "既定ですべてのローカルプロジェクトを許可",
++  "96991702a832147c": "すべてのローカルプロジェクト",
++  "dfd684d60f9223dd": "次を除くすべてのローカルプロジェクト：",
++  "1ddbbd18f7725f62": "読み取り専用キーを使用してください。既定では今後作成するローカルプロジェクトも含まれます。",
++  "b205a79bcaa8acb1": "読み取り専用キーを使用してください。プロジェクトのアクセス権は変わりません。",
++  "45a3aea5baf5fa71": "既定では今後作成するプロジェクトも含まれます。除外するプロジェクトのチェックを外してください。既定の設定をオフにすると、ローカルのアクセス権をリセットしてプロジェクトを個別に選択できます。",
 +  "ab3b5821f7c49de0": "ローカルアクセスを削除します。キーは Roam で別途失効させてください。",
 +  "1ce3aa2f43b11d84": "保存済みのキーとチャット履歴は残ります。",
-+  "6ae04e43733b99a2": "選択したプロジェクトのみがこのグラフを検索できます。",
 +  "c404674ac931b4cd": "接続しています…",
 +  "2a55fa32c3095a2a": "グラフ名",
 +  "c7db973da64b6215": "プロジェクト未選択",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/ko.json w/apps/web/src/i18n/translations/ko.json
-index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..fb156ef395daaa0a262f4bc7ae8c68f4ca6977f4 100644
+index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..558d7c8752fa42cb9e9b5d268c2a2dd731dcfc82 100644
 --- c/apps/web/src/i18n/translations/ko.json
 +++ w/apps/web/src/i18n/translations/ko.json
-@@ -22233,5 +22233,48 @@
+@@ -22233,5 +22233,52 @@
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
    "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
@@ -1592,20 +1627,24 @@ index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..fb156ef395daaa0a262f4bc7ae8c68f4
 +  "3ffb0aa93e2fe522": "연결된 그래프 없음",
 +  "207d667d9366680c": "선택한 프로젝트 없음",
 +  "9f1243b9b76c55ff": "키링 정리 대기 중",
-+  "b81a1836c019a69c": "읽기 전용 키를 사용하세요. 저장한 후 프로젝트를 선택하세요.",
++  "8e9942087cc649d5": "기본적으로 모든 로컬 프로젝트 허용",
++  "96991702a832147c": "모든 로컬 프로젝트",
++  "dfd684d60f9223dd": "다음을 제외한 모든 로컬 프로젝트",
++  "1ddbbd18f7725f62": "읽기 전용 키를 사용하세요. 기본적으로 새로 만드는 로컬 프로젝트도 포함됩니다.",
++  "b205a79bcaa8acb1": "읽기 전용 키를 사용하세요. 프로젝트 접근 권한은 그대로 유지됩니다.",
++  "45a3aea5baf5fa71": "기본적으로 새 프로젝트도 포함됩니다. 제외할 프로젝트는 선택을 해제하세요. 기본 설정을 끄면 로컬 접근 권한이 초기화되며 프로젝트를 개별적으로 선택할 수 있습니다.",
 +  "ab3b5821f7c49de0": "로컬 접근 권한을 제거합니다. 키는 Roam에서 별도로 취소하세요.",
 +  "1ce3aa2f43b11d84": "저장된 키와 채팅 기록은 유지됩니다.",
-+  "6ae04e43733b99a2": "선택한 프로젝트만 이 그래프를 검색할 수 있습니다.",
 +  "c404674ac931b4cd": "연결하는 중…",
 +  "2a55fa32c3095a2a": "그래프 이름",
 +  "c7db973da64b6215": "선택한 프로젝트 없음",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/pl.json w/apps/web/src/i18n/translations/pl.json
-index 4c48770655b21a364539bbf5d8c69f30b08aa57e..0116ca6e969deafc7f0002f4e328c4cf1362c950 100644
+index 4c48770655b21a364539bbf5d8c69f30b08aa57e..d6ecb0e626aa22005ddf63527e42f6ecf52aa32d 100644
 --- c/apps/web/src/i18n/translations/pl.json
 +++ w/apps/web/src/i18n/translations/pl.json
-@@ -25090,5 +25090,48 @@
+@@ -25090,5 +25090,52 @@
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
@@ -1646,20 +1685,24 @@ index 4c48770655b21a364539bbf5d8c69f30b08aa57e..0116ca6e969deafc7f0002f4e328c4cf
 +  "3ffb0aa93e2fe522": "Brak połączonych grafów",
 +  "207d667d9366680c": "Nie wybrano projektów",
 +  "9f1243b9b76c55ff": "Oczekiwanie na wyczyszczenie pęku kluczy",
-+  "b81a1836c019a69c": "Użyj klucza tylko do odczytu. Wybierz projekty po zapisaniu.",
++  "8e9942087cc649d5": "Domyślnie wszystkie projekty lokalne",
++  "96991702a832147c": "Wszystkie projekty lokalne",
++  "dfd684d60f9223dd": "Wszystkie projekty lokalne z wyjątkiem",
++  "1ddbbd18f7725f62": "Użyj klucza tylko do odczytu. Domyślnie uwzględniane są również przyszłe projekty lokalne.",
++  "b205a79bcaa8acb1": "Użyj klucza tylko do odczytu. Dostęp projektów pozostanie bez zmian.",
++  "45a3aea5baf5fa71": "Domyślnie uwzględniane są również przyszłe projekty. Odznacz projekty, aby je wykluczyć. Wyłącz tę opcję, aby usunąć lokalne uprawnienia i wybrać projekty pojedynczo.",
 +  "ab3b5821f7c49de0": "Usuwa dostęp lokalny. Unieważnij klucz osobno w Roam.",
 +  "1ce3aa2f43b11d84": "Zapisane klucze i historia czatu pozostaną.",
-+  "6ae04e43733b99a2": "Tylko wybrane projekty mogą przeszukiwać ten graf.",
 +  "c404674ac931b4cd": "Łączenie…",
 +  "2a55fa32c3095a2a": "Nazwa grafu",
 +  "c7db973da64b6215": "Nie wybrano projektów",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/pt-BR.json w/apps/web/src/i18n/translations/pt-BR.json
-index fa5635dc1a4c5168d7978c8374bf639e75af0b92..3e2d37a5819736bb34cb4c5ac5c48cd12bf48eb1 100644
+index fa5635dc1a4c5168d7978c8374bf639e75af0b92..224af951a54230692208f078d62dca9624b2e9c1 100644
 --- c/apps/web/src/i18n/translations/pt-BR.json
 +++ w/apps/web/src/i18n/translations/pt-BR.json
-@@ -23449,5 +23449,48 @@
+@@ -23449,5 +23449,52 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
@@ -1700,20 +1743,24 @@ index fa5635dc1a4c5168d7978c8374bf639e75af0b92..3e2d37a5819736bb34cb4c5ac5c48cd1
 +  "3ffb0aa93e2fe522": "Nenhum grafo conectado",
 +  "207d667d9366680c": "Nenhum projeto selecionado",
 +  "9f1243b9b76c55ff": "Limpeza do chaveiro pendente",
-+  "b81a1836c019a69c": "Use uma chave somente leitura. Escolha os projetos após salvar.",
++  "8e9942087cc649d5": "Todos os projetos locais por padrão",
++  "96991702a832147c": "Todos os projetos locais",
++  "dfd684d60f9223dd": "Todos os projetos locais exceto",
++  "1ddbbd18f7725f62": "Use uma chave somente leitura. Os futuros projetos locais são incluídos por padrão.",
++  "b205a79bcaa8acb1": "Use uma chave somente leitura. O acesso dos projetos permanece o mesmo.",
++  "45a3aea5baf5fa71": "Os projetos futuros são incluídos por padrão. Desmarque os projetos que deseja excluir. Desative a opção padrão para remover o acesso local e selecionar projetos individualmente.",
 +  "ab3b5821f7c49de0": "Remove o acesso local. Revogue a chave no Roam separadamente.",
 +  "1ce3aa2f43b11d84": "As chaves salvas e o histórico do chat serão mantidos.",
-+  "6ae04e43733b99a2": "Somente os projetos selecionados podem pesquisar neste grafo.",
 +  "c404674ac931b4cd": "Conectando…",
 +  "2a55fa32c3095a2a": "Nome do grafo",
 +  "c7db973da64b6215": "Nenhum projeto selecionado",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/ru.json w/apps/web/src/i18n/translations/ru.json
-index 2373a65e1bc3d086add6651e5291186ffe2021a1..c09fc0a2a23e4853958bea8bea602ae9431b7dac 100644
+index 2373a65e1bc3d086add6651e5291186ffe2021a1..8dfa298330dba08c5de23300bfd9e413cf7babfa 100644
 --- c/apps/web/src/i18n/translations/ru.json
 +++ w/apps/web/src/i18n/translations/ru.json
-@@ -24937,5 +24937,48 @@
+@@ -24937,5 +24937,52 @@
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
@@ -1754,20 +1801,24 @@ index 2373a65e1bc3d086add6651e5291186ffe2021a1..c09fc0a2a23e4853958bea8bea602ae9
 +  "3ffb0aa93e2fe522": "Нет подключённых графов",
 +  "207d667d9366680c": "Проекты не выбраны",
 +  "9f1243b9b76c55ff": "Ожидается очистка связки ключей",
-+  "b81a1836c019a69c": "Используйте ключ только для чтения. После сохранения выберите проекты.",
++  "8e9942087cc649d5": "По умолчанию все локальные проекты",
++  "96991702a832147c": "Все локальные проекты",
++  "dfd684d60f9223dd": "Все локальные проекты, кроме",
++  "1ddbbd18f7725f62": "Используйте ключ только для чтения. По умолчанию будут включены и будущие локальные проекты.",
++  "b205a79bcaa8acb1": "Используйте ключ только для чтения. Права доступа проектов не изменятся.",
++  "45a3aea5baf5fa71": "По умолчанию включены и будущие проекты. Снимите флажки с проектов, которые нужно исключить. Отключите эту настройку, чтобы сбросить локальный доступ и выбрать проекты по отдельности.",
 +  "ab3b5821f7c49de0": "Удаляет локальный доступ. Отзовите ключ отдельно в Roam.",
 +  "1ce3aa2f43b11d84": "Сохранённые ключи и история чата останутся.",
-+  "6ae04e43733b99a2": "Только выбранные проекты могут выполнять поиск в этом графе.",
 +  "c404674ac931b4cd": "Подключение…",
 +  "2a55fa32c3095a2a": "Название графа",
 +  "c7db973da64b6215": "Проекты не выбраны",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/sv.json w/apps/web/src/i18n/translations/sv.json
-index 26bba7a4e66ef083f658257d283fe6411cc947ee..cc6931ff9ccb8ebeb64fe60e7ac2f1a90a45710a 100644
+index 26bba7a4e66ef083f658257d283fe6411cc947ee..3443096e872977f2d15eba279263185b7591d825 100644
 --- c/apps/web/src/i18n/translations/sv.json
 +++ w/apps/web/src/i18n/translations/sv.json
-@@ -23281,5 +23281,48 @@
+@@ -23281,5 +23281,52 @@
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
@@ -1808,20 +1859,24 @@ index 26bba7a4e66ef083f658257d283fe6411cc947ee..cc6931ff9ccb8ebeb64fe60e7ac2f1a9
 +  "3ffb0aa93e2fe522": "Inga anslutna grafer",
 +  "207d667d9366680c": "Inga projekt valda",
 +  "9f1243b9b76c55ff": "Väntar på rensning av nyckelringen",
-+  "b81a1836c019a69c": "Använd en skrivskyddad nyckel. Välj projekt när du har sparat.",
++  "8e9942087cc649d5": "Alla lokala projekt som standard",
++  "96991702a832147c": "Alla lokala projekt",
++  "dfd684d60f9223dd": "Alla lokala projekt utom",
++  "1ddbbd18f7725f62": "Använd en skrivskyddad nyckel. Framtida lokala projekt ingår som standard.",
++  "b205a79bcaa8acb1": "Använd en skrivskyddad nyckel. Projektens åtkomst ändras inte.",
++  "45a3aea5baf5fa71": "Framtida projekt ingår som standard. Avmarkera projekt för att utesluta dem. Stäng av standardinställningen för att rensa lokal åtkomst och välja projekt ett i taget.",
 +  "ab3b5821f7c49de0": "Tar bort lokal åtkomst. Återkalla nyckeln separat i Roam.",
 +  "1ce3aa2f43b11d84": "Sparade nycklar och chatthistorik finns kvar.",
-+  "6ae04e43733b99a2": "Endast valda projekt kan söka i den här grafen.",
 +  "c404674ac931b4cd": "Ansluter…",
 +  "2a55fa32c3095a2a": "Grafnamn",
 +  "c7db973da64b6215": "Inga projekt valda",
 +  "abe1eee8716630ec": "Roam Research"
  }
 diff --git c/apps/web/src/i18n/translations/zh.json w/apps/web/src/i18n/translations/zh.json
-index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..91099fdd4d415f04e8766face390b32f2d419799 100644
+index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..4385bdfd1be8bf38b709e980897f87dcf8ac2aa4 100644
 --- c/apps/web/src/i18n/translations/zh.json
 +++ w/apps/web/src/i18n/translations/zh.json
-@@ -21856,5 +21856,48 @@
+@@ -21856,5 +21856,52 @@
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
    "a9de1f058a7e1f55": ["输出：", ["tokens"]],
@@ -1862,10 +1917,14 @@ index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..91099fdd4d415f04e8766face390b32f
 +  "3ffb0aa93e2fe522": "未连接任何图谱",
 +  "207d667d9366680c": "未选择项目",
 +  "9f1243b9b76c55ff": "密钥环待清理",
-+  "b81a1836c019a69c": "请使用只读密钥。保存后选择项目。",
++  "8e9942087cc649d5": "默认允许所有本地项目",
++  "96991702a832147c": "所有本地项目",
++  "dfd684d60f9223dd": "所有本地项目，以下项目除外：",
++  "1ddbbd18f7725f62": "请使用只读密钥。默认包括今后创建的本地项目。",
++  "b205a79bcaa8acb1": "请使用只读密钥。项目访问权限保持不变。",
++  "45a3aea5baf5fa71": "默认包括今后创建的项目。取消勾选可排除相应项目。关闭默认设置可清除本地访问权限并逐个选择项目。",
 +  "ab3b5821f7c49de0": "移除本地访问权限。请另行在 Roam 中撤销密钥。",
 +  "1ce3aa2f43b11d84": "已保存的密钥和聊天记录将保留。",
-+  "6ae04e43733b99a2": "只有选中的项目可以搜索此图谱。",
 +  "c404674ac931b4cd": "正在连接…",
 +  "2a55fa32c3095a2a": "图谱名称",
 +  "c7db973da64b6215": "未选择项目",

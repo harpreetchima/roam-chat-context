@@ -3,6 +3,7 @@ import { useGT, T } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { PlusIcon } from "lucide-react";
 import { applyCatalog, scopeOf } from "../../roam/client";
+import { allowsProject } from "../../roam/access";
 import { manage, authorize, forget, type Catalog, type GraphInfo } from "../../roam/transport";
 import { useProjects } from "../../state/entities";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
@@ -36,6 +37,7 @@ export function RoamSettings() {
   const [status, setStatus] = useState<Record<string, string>>({});
   const [tested, setTested] = useState("");
   const [filter, setFilter] = useState("");
+  const [includeAll, setIncludeAll] = useState(true);
   const name = useRef<HTMLInputElement>(null);
   const key = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
@@ -66,6 +68,7 @@ export function RoamSettings() {
   function edit(next: Editor | null) {
     if (key.current) key.current.value = "";
     setEditor(next);
+    setIncludeAll(true);
     setFilter("");
     setError("");
     setTested("");
@@ -101,6 +104,7 @@ export function RoamSettings() {
     try {
       if (action === "forget") {
         await forget();
+        applyCatalog({ graphs: [], revision: 0, cleanup: 0 });
         setData(null);
         edit(null);
         return;
@@ -115,6 +119,7 @@ export function RoamSettings() {
         ? {
             name: graph?.name ?? name.current?.value.trim(),
             token: key.current?.value,
+            ...(!graph && includeAll && action === "save" ? { environment: local } : {}),
           }
         : {};
       if (action !== "test" && key.current) key.current.value = "";
@@ -149,6 +154,16 @@ export function RoamSettings() {
   const remove = gt`Remove`;
   const forgetTitle = gt`Forget this device`;
   const projectTitle = gt`Project access`;
+  const defaultLabel = gt`All local projects by default`;
+  function projectSummary(g: GraphInfo) {
+    const all = g.allProjects?.environment === local && Boolean(local);
+    const titles = projects
+      .filter((p) => allowsProject(g, scopeOf(p.environmentId, p.id)) !== all)
+      .map((p) => p.title)
+      .join(", ");
+    if (all) return titles ? gt`All local projects except` + " " + titles : gt`All local projects`;
+    return titles || gt`No projects selected`;
+  }
   const verified = gt`Read access verified`;
   const notice = error ? (
     <p role="alert" className="text-destructive text-sm">
@@ -200,10 +215,7 @@ export function RoamSettings() {
                   <span>
                     {status[g.id] ?? verified + " · " + new Date(g.checked).toLocaleString()}
                     <br />
-                    {projects
-                      .filter((p) => g.scopes.includes(scopeOf(p.environmentId, p.id)))
-                      .map((p) => p.title)
-                      .join(", ") || gt`No projects selected`}
+                    {projectSummary(g)}
                   </span>
                 }
                 control={
@@ -321,13 +333,15 @@ export function RoamSettings() {
                 {graph ? " · " + graph.name : ""}
               </DialogTitle>
               <DialogDescription>
-                {credentials
-                  ? gt`Use a read-only key. Choose projects after saving.`
-                  : editor.mode === "remove"
-                    ? gt`Removes local access. Revoke the key in Roam separately.`
-                    : editor.mode === "forget"
-                      ? gt`Saved keys and chat history will remain.`
-                      : gt`Only selected projects can search this graph.`}
+                {editor.mode === "add"
+                  ? gt`Use a read-only key. The default includes future local projects.`
+                  : editor.mode === "replace"
+                    ? gt`Use a read-only key. Project access stays the same.`
+                    : editor.mode === "remove"
+                      ? gt`Removes local access. Revoke the key in Roam separately.`
+                      : editor.mode === "forget"
+                        ? gt`Saved keys and chat history will remain.`
+                        : gt`The default includes future projects. Uncheck projects to exclude them. Turn off the default to clear local access and choose projects individually.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -365,11 +379,31 @@ export function RoamSettings() {
                       spellCheck={false}
                     />
                   </label>
+                  {!graph ? (
+                    <label className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={includeAll}
+                        disabled={busy}
+                        onCheckedChange={setIncludeAll}
+                      />
+                      {defaultLabel}
+                    </label>
+                  ) : null}
                   {testButton(graph)}
                 </form>
               ) : null}
               {editor.mode === "projects" && graph ? (
                 <>
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={Boolean(local && graph.allProjects?.environment === local)}
+                      disabled={busy || !local}
+                      onCheckedChange={(enabled) =>
+                        void run("grant", graph, { environment: local, enabled })
+                      }
+                    />
+                    {defaultLabel}
+                  </label>
                   <Input
                     size="sm"
                     aria-label={gt`Search projects`}
@@ -385,7 +419,7 @@ export function RoamSettings() {
                         return (
                           <label className="flex items-center gap-2 py-1 text-sm" key={scope}>
                             <Checkbox
-                              checked={graph.scopes.includes(scope)}
+                              checked={allowsProject(graph, scope)}
                               disabled={busy}
                               onCheckedChange={(enabled) =>
                                 void run("grant", graph, { scope, enabled })

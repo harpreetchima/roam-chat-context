@@ -29,15 +29,33 @@ module.exports = async function checkSettings(page) {
     await page.getByLabel("One-time pairing code").fill(code);
     await button("Connect Roam").click();
     await button("Add graph").click();
+    const all = page.getByRole("checkbox", { name: "All local projects by default" });
+    assert.equal(await all.isChecked(), true);
     await page.getByLabel("Graph name").fill("Demo");
     await page.getByLabel("API key").fill("roam-graph-token-FAKEONLY");
     await button("Test connection").click();
     await page.getByText(/Demo · Read access verified/).waitFor();
     await button("Save").click();
-    await page.getByText("No projects selected", {exact:false}).waitFor();
-    assert.deepEqual(catalog.list().graphs[0].scopes, []);
+    await button("Project access").waitFor();
+    await page.getByText(/All local projects/).waitFor();
+    const { environment } = catalog.list().graphs[0].allProjects;
+    const future = JSON.stringify([environment, "future"]);
+    assert.equal(catalog.access(future).graphs.length, 1);
+    assert.equal(catalog.access(JSON.stringify(["other", "future"])).graphs.length, 0);
+    await button("Project access").click();
+    await all.click();
+    await page.getByRole("checkbox", { name: "All local projects by default", checked: false }).waitFor();
+    await button("Done").click();
+    await page.getByText(/No projects selected/).waitFor();
+    assert.equal(catalog.access(future).graphs.length, 0);
+    await button("Project access").click();
+    await all.click();
+    await page.getByRole("checkbox", { name: "All local projects by default", checked: true }).waitFor();
+    await button("Done").click();
+    await page.getByText(/All local projects/).waitFor();
+    assert.equal(catalog.access(future).graphs.length, 1);
     assert.equal(keys.size, 1);
-    console.log("PASS packaged Settings, pairing and isolated graph");
+    console.log("PASS packaged Settings, pairing and local project defaults");
   } finally {
     await server.close();
   }

@@ -19,7 +19,7 @@ python3.11 -m venv .venv
 
 Use `./install.sh --prepare-only` before installation to stage and verify without installing the LaunchAgent. The full installation can reuse the verified build. Test windows may briefly appear. They use synthetic notes and disposable profiles. The offline tests use a deny-by-default macOS sandbox, mock Chromium Keychain, isolated T3 home, private temporary checkout and separate user data. macOS cannot nest Electron’s process sandbox inside this policy. The test processes use `--no-sandbox` inside the outer policy. The installed desktop’s normal launch and Gatekeeper settings stay unchanged. If the sandbox probe fails, stop and review the error.
 
-The installer starts a per-user helper at login. It leaves your live frontend selection alone. **Save your drafts** before switching. In T3 choose **View → Use Custom Frontend…**, paste the printed path (normally `~/.local/share/roam-chat-context-frontend`) and choose **Trust and Use** if you trust the code. This reloads the window and replaces any earlier selection. Open **Settings → Roam Research** and follow [Connect a graph](README.md#connect-a-graph). Run `./roam.sh connect` locally to display the one-time code. Enter a read-only key only in Settings. Each graph starts without a project grant.
+The installer starts a per-user helper at login. It leaves your live frontend selection alone. **Save your drafts** before switching. In T3 choose **View → Use Custom Frontend…**, paste the printed path (normally `~/.local/share/roam-chat-context-frontend`) and choose **Trust and Use** if you trust the code. This reloads the window and replaces any earlier selection. Open **Settings → Roam Research** and follow [Connect a graph](README.md#connect-a-graph). Run `./roam.sh connect` locally to display the one-time code. Enter a read-only key only in Settings.
 
 ### Manual checks and recovery on the Mac
 
@@ -36,6 +36,12 @@ The historical `nightly.sh` name applies on both platforms. On macOS, checks run
 For an unsupported app version or failed integrity check, choose **View → Restore Bundled Frontend** and wait for a reviewed matching port. The loader tries a verified previous build for the same version and otherwise offers bundled recovery. Re-select the managed folder after recovery. Leave signature, version and sandbox checks enabled.
 
 `./roam.sh restart` restarts this checkout’s helper. `./roam.sh stop` unloads it until restart or next login. `./roam.sh disable` removes the job and local pairing. To delete graph keys, first remove graphs in Settings while connected. Follow [Data and removal](#data-and-removal) for full cleanup. Never delete a LaunchAgent from another installation.
+
+## Project access on macOS and Linux
+
+New graphs include all current and future local projects by default. To restrict a graph from the start, uncheck **All local projects by default** before saving it. You can then select individual projects.
+
+When upgrading from v0.10.0, save drafts and run `./install.sh` from the updated checkout to update both the helper and the frontend. Existing graphs keep their previous permissions. Open **Settings → Roam Research → Project access** for each graph you want to enable everywhere. Check **All local projects by default**, uncheck any exceptions and click **Done**. See [Change project access](README.md#change-project-access) for details.
 
 ## Check a connection without sending a message
 

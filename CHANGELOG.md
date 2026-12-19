@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- On macOS and Linux, newly connected graphs include all current and future local projects by default. Exclude individual projects or turn the default off to select projects one at a time. Previously saved graphs keep their permissions until you enable the new option in **Project access**.
+
 ### Added
 
 - Apple silicon macOS support for the official T3 Code (Beta) v0.1.16 stable desktop. The installer verifies the signed app and bundled CLI, builds the shared frontend, stores graph keys in Keychain and runs the helper as a per-user LaunchAgent.

@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { cloud, Failure, type Graph, validName } from "./roam.ts";
 import { requireInput, reference } from "./input.ts";
+import { allowsProject, scopeEnvironment, validScope, type ProjectAccess } from "./access.ts";
 
 type Credential = { name: string; slot: string };
-type Entry = Credential & { id: string; scopes: string[]; checked: number };
+type Entry = Credential & ProjectAccess & { id: string; checked: number };
 type Manifest = { version: 2; revision: number; entries: Entry[]; pending: Credential[] };
 type Body = Record<string, unknown>;
 export type Vault = {
@@ -51,19 +52,33 @@ export function atomic(path: string, data: unknown) {
     } catch {}
   }
 }
-export function validScope(scope: unknown): scope is string {
-  if (typeof scope !== "string" || scope.length > 512) return false;
-  try {
-    const value = JSON.parse(scope);
-    return (
-      Array.isArray(value) &&
-      value.length === 2 &&
-      value.every((s) => typeof s === "string" && s.trim()) &&
-      JSON.stringify(value) === scope
-    );
-  } catch {
-    return false;
+function validEnvironment(value: unknown): value is string {
+  return typeof value === "string" && validScope(JSON.stringify([value, "project"]));
+}
+
+function grant(old: Entry, { scope, enabled, environment }: Body): Entry {
+  requireInput(typeof enabled === "boolean");
+  if (environment !== undefined) {
+    requireInput(validEnvironment(environment) && scope === undefined);
+    const entry = { ...old };
+    if (enabled) {
+      entry.scopes = old.scopes.filter((s) => scopeEnvironment(s) !== environment);
+      entry.allProjects = { environment, excluded: [] };
+    } else {
+      requireInput(old.allProjects?.environment === environment);
+      delete entry.allProjects;
+    }
+    return entry;
   }
+  requireInput(validScope(scope));
+  if (old.allProjects && old.allProjects.environment === scopeEnvironment(scope)) {
+    const excluded = old.allProjects.excluded.filter((s) => s !== scope);
+    if (!enabled) excluded.push(scope);
+    return { ...old, allProjects: { ...old.allProjects, excluded } };
+  }
+  const scopes = old.scopes.filter((s) => s !== scope);
+  if (enabled) scopes.push(scope);
+  return { ...old, scopes };
 }
 
 export async function verify(graph: Graph, signal: AbortSignal) {
@@ -95,10 +110,23 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
         Array.isArray(db.pending) &&
         Number.isSafeInteger(db.revision),
     );
-    for (const row of db.entries)
+    for (const row of db.entries) {
       requireInput(
-        validName(row.name) && typeof row.id === "string" && row.scopes.every(validScope),
+        validName(row.name) &&
+          typeof row.id === "string" &&
+          Array.isArray(row.scopes) &&
+          row.scopes.every(validScope),
       );
+      const policy = row.allProjects;
+      if (policy !== undefined) {
+        requireInput(
+          validEnvironment(policy.environment) &&
+            Array.isArray(policy.excluded) &&
+            policy.excluded.every((s) => scopeEnvironment(s) === policy.environment) &&
+            row.scopes.every((s) => scopeEnvironment(s) !== policy.environment),
+        );
+      }
+    }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid graph catalog");
     db = { version: 2, revision: 0, entries: [], pending: [] };
@@ -110,7 +138,12 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
     return {
       revision: db.revision,
       cleanup: db.pending.length,
-      graphs: db.entries.map((e) => ({ ...metadata(e), scopes: e.scopes, checked: e.checked })),
+      graphs: db.entries.map((e) => ({
+        ...metadata(e),
+        scopes: e.scopes,
+        checked: e.checked,
+        ...(e.allProjects ? { allProjects: e.allProjects } : {}),
+      })),
     };
   }
   function commit(next: Manifest) {
@@ -160,11 +193,7 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
         return list();
       }
       if (action === "grant" && old) {
-        const { scope, enabled } = body;
-        requireInput(validScope(scope) && typeof enabled === "boolean");
-        const scopes = old.scopes.filter((s) => s !== scope);
-        if (enabled) scopes.push(scope);
-        changed(db.entries.map((e) => (e === old ? { ...e, scopes } : e)));
+        changed(db.entries.map((e) => (e === old ? grant(e, body) : e)));
         return list();
       }
       requireInput(action === "test" || action === "save");
@@ -179,14 +208,17 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
       await verify(create(name, token), signal);
       signal.throwIfAborted();
       if (action === "test") return list();
-      const entry: Entry = {
+      let entry: Entry = {
         name,
         id: old?.id ?? randomBytes(9).toString("base64url"),
         slot: randomUUID(),
         scopes: old?.scopes ?? [],
+        ...(old?.allProjects ? { allProjects: old.allProjects } : {}),
         checked: Date.now(),
       };
-      if (!old && body.scope !== undefined) {
+      if (!old && body.environment !== undefined) {
+        entry = grant(entry, { ...body, enabled: true });
+      } else if (!old && body.scope !== undefined) {
         requireInput(validScope(body.scope));
         entry.scopes = [body.scope];
       }
@@ -219,13 +251,13 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
     requireInput(validScope(scope));
     return {
       revision: db.revision,
-      graphs: db.entries.filter((e) => e.scopes.includes(scope)).map(metadata),
+      graphs: db.entries.filter((e) => allowsProject(e, scope)).map(metadata),
     };
   }
   async function read(scope: string, revision: number, body: Body, signal: AbortSignal) {
     const entry = db.entries.find((e) => e.id === body.id);
     if (revision !== db.revision) throw new Failure(409, "stale");
-    if (!entry?.scopes.includes(scope)) throw new Failure(403, "forbidden");
+    if (!entry || !allowsProject(entry, scope)) throw new Failure(403, "forbidden");
     if (!current.has(entry.id)) current.set(entry.id, new AbortController());
     signal = AbortSignal.any([signal, current.get(entry.id)!.signal]);
     const graph = await load(entry);

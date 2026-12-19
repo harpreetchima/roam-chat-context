@@ -16,7 +16,7 @@ Suppose a block on `[[Venue notes]]` says *Confirm the venue by Friday.* If you 
 
 A local helper searches your Roam graphs (collections of notes) through Roam’s cloud API. Roam can stay closed.
 
-**What gets shared** — Each graph enabled for the project receives search terms as you type. Your model provider gets the cited context when the message runs. T3 saves citations with messages, so editing a note or removing access later leaves earlier copies intact. Use backticks for literal examples.
+**What gets shared** — New graphs are available to all current and future local projects by default. Each enabled graph receives Roam search terms as you type. Your model provider gets the cited context when the message runs. T3 saves citations with messages, so editing a note or removing access later leaves earlier copies intact. Use backticks for literal examples.
 
 ## Before you start
 
@@ -66,12 +66,18 @@ Save unsent drafts. In T3, press **Alt** if the menu is hidden, choose **View �
 
 1. Open **Settings → Roam Research**. From the repository root, run `./roam.sh connect`. Enter the code from the desktop dialog in Settings within ten minutes and choose **Connect Roam**. Pair once per profile. Pairing a new profile revokes the previous one.
 2. In Roam, open **Settings → Graph → + New API Token** and select **read-only**. In T3, choose **Add graph**, enter the graph name from its URL and paste the token into **API key**. Keep the token and pairing code out of chat.
-3. Choose **Test connection**. Look for **Read access verified**, then choose **Save**. The helper stores the key in your desktop keyring. The test confirms read access but cannot rule out edit access.
-4. Choose **Project access**, select a local project and click **Done**. Each graph starts with no projects selected. Repeat for any other graphs you want to search from this project.
+3. Leave **All local projects by default** checked to include current and future local projects. To start with no projects, uncheck it before saving.
+4. Choose **Test connection**. Look for **Read access verified**, then choose **Save**. The helper stores the key in your desktop keyring. The test confirms read access but cannot rule out edit access.
+
+### Change project access
+
+Open **Settings → Roam Research → Project access** beside a graph. With **All local projects by default** on, uncheck any projects you want to exclude. Turning the default off clears local access so you can check just the projects you want. Turning it back on includes every local project again. Changes take effect immediately. Click **Done** to close.
+
+These controls work the same way on macOS and Linux. Existing graphs retain their access choices on upgrade. To include all projects for a previously saved graph, enable the default once in **Project access** on that computer. The published v0.10.0 archive predates this option.
 
 ### Try it without sending a message
 
-In an empty draft in that project, type `((` followed by at least two characters from a harmless block you know. Look for an excerpt and graph name. Highlight a result with the arrow keys and press **Tab** or **Enter** while the menu is open. You should see the reference in your draft. Clear the draft to finish the check.
+In an empty draft in an enabled project, type `((` followed by at least two characters from a harmless block you know. Look for an excerpt and graph name. Highlight a result with the arrow keys and press **Tab** or **Enter** while the menu is open. You should see the reference in your draft. Clear the draft to finish the check.
 
 You can also type `[[` to search page titles. Results from multiple graphs are interleaved. There is no default graph. If a pasted reference is ambiguous, choose a source or press **Escape** to keep editing.
 
