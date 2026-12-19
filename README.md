@@ -29,15 +29,20 @@ A local helper searches your Roam graphs (collections of notes) through Roam’s
 
 Keep your existing T3 desktop. The installer builds just the chat interface and installs a local helper. No separate T3 fork or Roam extension is required.
 
-Clone or extract this repository into a permanent directory you own, such as `~/src/roam-chat-context`. The helper runs from there. Avoid spaces and special characters in the path.
-
 On an up-to-date Arch system, install any missing prerequisites. The installer requires Node.js 24 or newer and system Python 3.11 or newer.
 
 ```bash
 sudo pacman -S --needed git nodejs npm python python-yaml libsecret zenity bubblewrap libarchive xorg-server-xvfb ca-certificates
 ```
 
-Open a terminal in the repository root. Run the remaining commands as your regular desktop user.
+As your regular desktop user, clone the repository into a permanent directory you own. The helper runs from there. Avoid spaces and special characters in the path.
+
+```bash
+git clone https://github.com/harpreetchima/roam-chat-context.git ~/src/roam-chat-context
+cd ~/src/roam-chat-context
+```
+
+If you downloaded the [release source](https://github.com/harpreetchima/roam-chat-context/releases/latest) instead, open a terminal in the extracted folder. Run the remaining commands from the repository root.
 
 ```bash
 t3 --version

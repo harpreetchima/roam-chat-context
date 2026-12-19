@@ -4,9 +4,7 @@
 
 ## [0.10.0] - 2026-12-19
 
-**First standalone release, drafted for review on December 19.** This version is unpublished.
-
-Roam Chat Context brings notes from hosted Roam Research graphs into local T3 Code Nightly chats on Arch-family Linux (x86-64). Check the [tested nightlies](DESIGN.md#progress-and-decisions) and follow the [installation guide](README.md#install) to build a matching frontend.
+The first standalone release of Roam Chat Context brings notes from hosted Roam Research graphs into local T3 Code Nightly chats on Arch-family Linux (x86-64). Check the [tested nightlies](DESIGN.md#progress-and-decisions) and follow the [installation guide](README.md#install) to build a matching frontend.
 
 ### Added
 
@@ -20,3 +18,6 @@ Roam Chat Context brings notes from hosted Roam Research graphs into local T3 Co
 
 - Pair one desktop profile with the local helper and store each graph’s API key in the desktop keyring. New graphs start with no project access. [Grant access](README.md#connect-a-graph) separately for each project.
 - Revoke a project’s access to stop future reads from a graph. Previously cited text can remain in queued messages and chat history. See [data and removal](SETUP.md#data-and-removal) for credential cleanup.
+
+[Unreleased]: https://github.com/harpreetchima/roam-chat-context/compare/v0.10.0...main
+[0.10.0]: https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.10.0
