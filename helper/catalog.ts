@@ -15,11 +15,12 @@ export type Vault = {
   clear: (entry: Credential) => Promise<void>;
 };
 function keyring(op: string, entry: Credential, token?: string): Promise<string> {
+  const mac = process.platform === "darwin";
   const attributes = ["service", "roam-chat-context-v2", "graph", entry.name, "slot", entry.slot];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      "secret-tool",
-      [op, ...(op === "store" ? ["--label=Roam Chat Context (" + entry.name + ")"] : []), ...attributes],
+      mac ? join(import.meta.dirname, "../.tools/keychain") : "secret-tool",
+      mac ? [op, entry.slot] : [op, ...(op === "store" ? ["--label=Roam Chat Context (" + entry.name + ")"] : []), ...attributes],
       { timeout: 15000, maxBuffer: 8192, encoding: "utf8" },
       (err, out) => {
         if (err) reject(new Failure(423, "locked"));

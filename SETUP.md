@@ -2,7 +2,44 @@
 
 For a first installation and graph access, follow the [README](README.md). Run commands below in the checkout used to install the services. The checkout must stay in place.
 
+## macOS on Apple silicon
+
+Use the checkout containing the macOS port. The published v0.10.0 source archive predates it. This path expects the signed **/Applications/T3 Code (Beta).app** stable v0.1.16 on arm64. It checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the [pinned release](https://github.com/pingdotgg/t3code/tree/v0.1.16). The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
+
+Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, two builds, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
+
+From the checkout root, set up a local Python environment. Substitute a newer Python 3 executable if needed.
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python3 -m pip install --only-binary=:all: PyYAML==6.0.3
+./install.sh --check
+./install.sh
+```
+
+Use `./install.sh --prepare-only` before installation to stage and verify without installing the LaunchAgent. The full installation can reuse the verified build. Test windows may briefly appear. They use synthetic notes and disposable profiles. The offline tests use a deny-by-default macOS sandbox, mock Chromium Keychain, isolated T3 home, private temporary checkout and separate user data. macOS cannot nest Electron’s process sandbox inside this policy. The test processes use `--no-sandbox` inside the outer policy. The installed desktop’s normal launch and Gatekeeper settings stay unchanged. If the sandbox probe fails, stop and review the error.
+
+The installer starts a per-user helper at login. It leaves your live frontend selection alone. **Save your drafts** before switching. In T3 choose **View → Use Custom Frontend…**, paste the printed path (normally `~/.local/share/roam-chat-context-frontend`) and choose **Trust and Use** if you trust the code. This reloads the window and replaces any earlier selection. Open **Settings → Roam Research** and follow [Connect a graph](README.md#connect-a-graph). Run `./roam.sh connect` locally to display the one-time code. Enter a read-only key only in Settings. Each graph starts without a project grant.
+
+### Manual checks and recovery on the Mac
+
+```bash
+./roam.sh status
+./nightly.sh status
+./nightly.sh verify-live v0.1.16
+./nightly.sh check --dry-run
+./nightly.sh check
+```
+
+The historical `nightly.sh` name applies on both platforms. On macOS, checks run only on demand for the pinned stable release. “Automatic activation” in status means publishing a verified build to the managed folder after a manual check. The Mac has no update timer. T3 can reload a watched folder when it changes, so save drafts before publishing. Use `./nightly.sh manual` to stage only, then `./nightly.sh auto` to publish. To go back to a previously verified same-version build, run `./nightly.sh rollback v0.1.16` when a backup exists.
+
+For an unsupported app version or failed integrity check, choose **View → Restore Bundled Frontend** and wait for a reviewed matching port. The loader tries a verified previous build for the same version and otherwise offers bundled recovery. Re-select the managed folder after recovery. Leave signature, version and sandbox checks enabled.
+
+`./roam.sh restart` restarts this checkout’s helper. `./roam.sh stop` unloads it until restart or next login. `./roam.sh disable` removes the job and local pairing. To delete graph keys, first remove graphs in Settings while connected. Follow [Data and removal](#data-and-removal) for full cleanup. Never delete a LaunchAgent from another installation.
+
 ## Check a connection without sending a message
+
+On macOS, use the status and verification commands [above](#manual-checks-and-recovery-on-the-mac). On Linux, use the nightly CLI.
 
 ```bash
 t3 --version
@@ -18,7 +55,7 @@ If Settings is missing, check the running app’s version against the CLI and co
 
 ## Control updates
 
-The installer enables verified build selection. The optional user timer checks for releases and builds compatible frontends. It never replaces the installed T3 application, edits this repository, updates its own code or schedules a desktop restart. Switching frontends can reload the window. Save drafts before changing the selection.
+The following scheduling commands apply to Linux. The installer enables verified build selection. The optional user timer checks for releases and builds compatible frontends. It never replaces the installed T3 application, edits this repository, updates its own code or schedules a desktop restart. Switching frontends can reload the window. Save drafts before changing the selection.
 
 | Goal | Command |
 | --- | --- |
@@ -58,6 +95,8 @@ The following paths show the defaults. XDG environment variables can change them
 
 | Location | Contents |
 | --- | --- |
+| `~/Library/LaunchAgents/com.roam-chat-context.helper.plist` | macOS helper job. The private pairing and ready files are under the helper state directory in `runtime/roam-chat-context/`. |
+| macOS login Keychain | Local generic passwords for `roam-chat-context-v2`, one random slot per key. The Swift bridge builds in `.tools/` in the checkout. |
 | `~/.config/systemd/user/` | `roam-chat-context.service` and optional `roam-chat-context-update.service` and `.timer` |
 | `~/.local/state/roam-chat-context/` | Private enrollment and graph metadata. Keep this directory private. |
 | Secret Service | API keys under `roam-chat-context-v2` |
@@ -72,7 +111,7 @@ The following paths show the defaults. XDG environment variables can change them
 
 ## Source checks
 
-For maintainers, start with the fast local tests from a clean checkout. The installer performs the longer upstream and packaged tests.
+For maintainers, start with the fast local tests from a clean checkout. On macOS, use `.venv/bin/python3` for the Python commands. After installation, `node checks/keychain.ts` explicitly tests a random disposable slot and deletes it. The regular tests use in-memory credentials. The installer performs the longer upstream and packaged tests.
 
 ```bash
 npm ci --include=dev --ignore-scripts --no-audit --no-fund
@@ -83,4 +122,4 @@ npm test
 ./install.sh --check
 ```
 
-Run `./install.sh --prepare-only` in a fresh account to exercise a cold build. The test harness uses a disposable desktop profile and simulated graph responses. It never needs a real key. Use a separate test session for service activation. A replacement `HOME` alone does not isolate the user service manager or keyring.
+Run `./install.sh --prepare-only` in a fresh account to exercise a cold build. The test harness uses a disposable desktop profile and simulated graph responses. It never needs a real key. Use a separate test session for service activation. On macOS the Linux timer tests simulate systemd and GNU file moves. A replacement `HOME` alone does not isolate the user service manager or keyring.

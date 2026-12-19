@@ -1,6 +1,7 @@
 """Exercise the installer against temporary XDG paths. Never call the real user manager."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ class Installation(unittest.TestCase):
         self.bin.mkdir()
         self.env = {
             "HOME": str(self.home),
-            "PATH": f"{self.bin}:/usr/bin",
+            "PATH": f"{self.bin}:/usr/bin:/bin",
             "XDG_RUNTIME_DIR": str(self.home / "runtime"),
             **{
                 f"XDG_{key}_HOME": str(self.home / key.lower())
@@ -33,6 +34,16 @@ class Installation(unittest.TestCase):
             "t3": 'echo "t3 v0.0.0-nightly.20000101.1"',
             "node": 'echo "$HOME/bin/node"',
             "Xvfb": "exit 1",
+            **(
+                {
+                    # Run the Linux timer logic on macOS with BSD utilities and
+                    # a fake verifier. Linux still runs systemd-analyze itself.
+                    "systemd-analyze": 'test "$2" = verify && test -f "$3" && test -f "$4"',
+                    "mv": 'test "$1" = -T && ! test -d "$3" && /bin/mv "$2" "$3"',
+                }
+                if sys.platform == "darwin"
+                else {}
+            ),
         }.items():
             file = self.bin / tool
             file.write_text("#!/bin/sh\n" + body + "\n")
@@ -41,7 +52,15 @@ class Installation(unittest.TestCase):
 
     def call(self, *args, success=True):
         result = subprocess.run(
-            [ROOT / "nightly.sh", *args],
+            [
+                ROOT
+                / (
+                    "updates/service.sh"
+                    if sys.platform == "darwin" and args[0] != "stage"
+                    else "nightly.sh"
+                ),
+                *args,
+            ],
             env=self.env,
             cwd=self.home,
             check=False,
@@ -92,5 +111,9 @@ class Installation(unittest.TestCase):
         state = self.home / "state/roam-chat-context-updater"
         state.mkdir(parents=True)
         (state / "automatic").write_text("{}")
-        self.call("stage", "v0.0.0-nightly.20000101.1", success=False)
+        self.call(
+            "stage",
+            "v0.1.16" if sys.platform == "darwin" else "v0.0.0-nightly.20000101.1",
+            success=False,
+        )
         self.assertFalse((self.home / "data/roam-chat-context-frontend").exists())

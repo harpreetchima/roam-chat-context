@@ -14,9 +14,23 @@ import urllib.request
 from pathlib import Path
 
 import build
+import macos
 import publish
 from build import CACHE, LIVE, STATE
-from source import ROOT, SHA, TAG, Quarantine, Retry, Review, digest, parse, resolve
+from source import (
+    COMMITS,
+    NIGHTLY,
+    ROOT,
+    SHA,
+    STABLE,
+    TAG,
+    Quarantine,
+    Retry,
+    Review,
+    digest,
+    parse,
+    resolve,
+)
 
 API = "https://api.github.com/repos/pingdotgg/t3code/releases"
 URL = "https://github.com/pingdotgg/t3code/releases/download/"
@@ -56,12 +70,12 @@ def request(endpoint, etag=None):
         raise Retry("Release feed unavailable") from None
 
 
-def release(item):
+def release(item, *, stable=False):
     tag = item.get("tag_name", "")
     if not (
         isinstance(tag, str)
-        and TAG.fullmatch(tag)
-        and item.get("prerelease") is True
+        and (tag == STABLE if stable else NIGHTLY.fullmatch(tag))
+        and item.get("prerelease") is (not stable)
         and item.get("draft") is False
         and item.get("published_at")
         and type(item.get("id")) is int
@@ -70,6 +84,8 @@ def release(item):
     if item.get("url") != API + "/" + str(item["id"]):
         raise Review("Unexpected release repository")
     commit = item.get("target_commitish", "")
+    if stable and commit != COMMITS[STABLE]:
+        raise Quarantine("Stable release source changed")
     return {
         "tag": tag,
         "releaseId": item["id"],
@@ -80,11 +96,11 @@ def release(item):
 
 def by_tag(tag):
     if not TAG.fullmatch(tag):
-        raise Review("An exact nightly tag is required")
+        raise Review("An exact release tag is required")
     item, _ = request("/tags/" + tag)
-    meta = release(item)
+    meta = release(item, stable=tag == STABLE)
     if not meta or meta["tag"] != tag:
-        raise Review("Not a published T3 nightly")
+        raise Review("Not a published T3 release")
     return meta, item
 
 
@@ -147,13 +163,16 @@ def discover(db, installed, fetch=request):
 
 
 def installed_tag():
+    if sys.platform == "darwin":
+        macos.desktop()
+        return STABLE
     info = subprocess.run(
         ["t3", "--version"], check=False, capture_output=True, text=True, timeout=35
     )
     tag = info.stdout.strip().removeprefix("t3 ")
     if info.returncode or not tag:
         raise Retry("Cannot determine installed T3 version")
-    if not TAG.fullmatch(tag):
+    if not NIGHTLY.fullmatch(tag):
         raise Review("Expected the official T3 Code nightly CLI. Check t3 --version.")
     return tag
 
@@ -193,8 +212,10 @@ def notify(job, reason):
         pass
 
 
-def appimage(work, tag, sha):
-    """Fetch the matching official binary for a disposable packaged-shell smoke test."""
+def desktop_shell(work, tag, sha):
+    """Check the installed Mac app or fetch the digest-pinned Linux binary."""
+    if sys.platform == "darwin":
+        return macos.desktop(tag, sha)
     meta, item = by_tag(tag)
     if meta["upstream"] and meta["upstream"] != sha:
         raise Quarantine("AppImage release source changed")
@@ -264,7 +285,19 @@ def packaged(work, app, folder, tag, log, scenario="normal"):
             raise Review("Unsafe smoke test path")
     with log.open("ab") as out:
         check = subprocess.run(
-            [ROOT / "checks/packaged.sh", work, app, folder, tag, scenario],
+            [
+                sys.executable,
+                "-EsB",
+                ROOT / "updates/macos_sandbox.py",
+                "packaged",
+                work,
+                app,
+                folder,
+                tag,
+                scenario,
+            ]
+            if sys.platform == "darwin"
+            else [ROOT / "checks/packaged.sh", work, app, folder, tag, scenario],
             check=False,
             cwd=ROOT,
             stdin=subprocess.DEVNULL,
@@ -291,6 +324,17 @@ def finish(work, info, log, app, automatic):
         record = publish.stage(smoke, work, info)
         publish.activate(smoke, tag, record)
         packaged(work, app, smoke, tag, log.with_suffix(".desktop.log"))
+        if sys.platform == "darwin":
+            # Exercise both recovery paths without touching the live pointer.
+            ptr = publish.pointer(smoke, tag)
+            selection = smoke / "versions" / (tag + ".json")
+            broken = {"id": "0" * 64, "manifest": "0" * 64}
+            publish.atomic(selection, {**ptr, "current": broken, "previous": record})
+            packaged(work, app, smoke, tag, log.with_suffix(".desktop.log"), "rollback")
+            selection.unlink()
+            packaged(work, app, smoke, tag, log.with_suffix(".desktop.log"), "fallback")
+            publish.activate(smoke, tag, record)
+            macos.desktop(tag, info["base"])
         archive = STATE / "patches" / (tag + "-" + info["id"] + ".patch")
         archive.parent.mkdir(exist_ok=True, parents=True)
         if not archive.exists():
@@ -335,14 +379,17 @@ def run_job(db, job, automatic, installed):
     log = STATE / "logs" / f"{tag}-{time.time_ns()}.log"
     log.parent.mkdir(exist_ok=True, parents=True)
     job["log"] = str(log)
-    with tempfile.TemporaryDirectory(prefix="job-", dir=CACHE) as temp:
+    # Vite walks ancestors for manifests. Never give a macOS build access
+    # to a package.json in the developer's real home directory.
+    parent = "/private/tmp" if sys.platform == "darwin" else CACHE
+    with tempfile.TemporaryDirectory(prefix="rcc-job-", dir=parent) as temp:
         checkout = Path(temp) / "source"
         checkout.mkdir()
         info = build.build(checkout, tag, sha, inputs, log, progress)
         progress("desktop-test")
         image = Path(temp) / "image"
         image.mkdir()
-        shell = appimage(image, tag, sha)
+        shell = desktop_shell(image, tag, sha)
         result = finish(checkout, info, log, shell, automatic)
         job.update(result)
     if (job.pop("alert", None) or missing) and automatic:
@@ -375,7 +422,27 @@ def check(db, args):
     installed = installed_tag()
     automatic = (STATE / "automatic").is_file()
     now = int(time.time())
-    if args.action == "check":
+    if sys.platform == "darwin" and args.action == "check":
+        # Never poll or prepare unrelated nightlies on this Mac.
+        if args.dry_run:
+            by_tag(installed)
+            if resolve(installed) != COMMITS[installed]:
+                raise Quarantine("Stable tag changed")
+            job = db["jobs"].get(installed, {})
+            ready = job.get("status") == "ready" and job.get(
+                "inputs"
+            ) == build.fingerprint(installed)
+            print(
+                json.dumps(
+                    {
+                        "installed": installed,
+                        "wouldPrepare": [] if ready else [installed],
+                    }
+                )
+            )
+            return 0
+        args.tag = installed
+    if args.action == "check" and sys.platform != "darwin":
         if db.get("nextPoll", 0) > now:
             print("Release API retry deferred")
             return 0
@@ -479,7 +546,9 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     if hasattr(args, "tag") and not TAG.fullmatch(args.tag):
-        parser.error("Use the full nightly release tag")
+        parser.error("Use the full release tag")
+    if hasattr(args, "tag") and (sys.platform == "darwin") != (args.tag == STABLE):
+        parser.error("Unsupported release for this platform")
     STATE.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     lock = (STATE / "lock").open("a")
@@ -517,7 +586,7 @@ def main():
         installed = installed_tag()
         job = db["jobs"].get(installed)
         if not job or job["status"] != "ready":
-            raise Review("Prepare the installed nightly first")
+            raise Review("Prepare the installed release first")
         for tag, j in db["jobs"].items():
             if j["status"] == "ready" and not j.get("activeFolder"):
                 # Preserve the first verified backup when enrolling a new folder.
@@ -534,6 +603,8 @@ def main():
         print(LIVE)
         return 0
     if args.action in ("verify", "verify-live", "rollback"):
+        if sys.platform == "darwin" and args.action == "verify-live":
+            macos.desktop(args.tag)
         job = db["jobs"].get(args.tag)
         if not job or "record" not in job:
             raise Review("No build available")
@@ -545,9 +616,7 @@ def main():
             raise Review("No selection for this version")
         if folder == LIVE:
             for name in ("index.html", "loader.js"):
-                if digest(build.regular(folder, name)) != digest(
-                    ROOT / "updates" / name
-                ):
+                if build.regular(folder, name).read_bytes() != publish.loader(name):
                     raise Quarantine("Managed loader changed")
         if (job["activeFolder"] or folder == STAGING) and ptr["current"] != job[
             "record"

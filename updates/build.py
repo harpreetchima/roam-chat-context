@@ -6,20 +6,20 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
 
 from source import (
-    BASE,
     OVERLAY,
-    PINS,
     ROOT,
     ROUTE,
     Quarantine,
     Retry,
     Review,
     apply,
+    baseline_for,
     checkout,
     digest,
     parse,
@@ -59,7 +59,8 @@ def select_electron(work):
     ]["electron"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise Review("Unsupported Electron version")
-    filename = f"electron-v{version}-linux-x64.zip"
+    target = "darwin-arm64" if sys.platform == "darwin" else "linux-x64"
+    filename = f"electron-v{version}-{target}.zip"
     checks = (work / "apps/desktop/node_modules/electron/checksums.json").resolve()
     if not checks.is_relative_to(work):
         raise Review("Runtime checksum outside checkout")
@@ -87,7 +88,9 @@ def select_electron(work):
 def evidence(log):
     text = re.sub(r"\x1b\[[0-9;]*[mK]", "", log.read_text(errors="replace"))
     markers = [
-        "PASS isolated network and display",
+        "PASS isolated macOS network and files"
+        if sys.platform == "darwin"
+        else "PASS isolated network and display",
         "PASS profile t3code enroll",
         "PASS profile t3code-dev enroll",
         "PASS profile t3code restore",
@@ -101,6 +104,15 @@ def evidence(log):
         "ChatMarkdown.browser.test.tsx (",
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
+    if sys.platform == "darwin":
+        # Stable 0.1.16 predates four nightly tests. Require its exact inventory.
+        markers += [
+            "Test Files  12 passed (12)",
+            "useQueuedRunEdit.browser.test.tsx (19 tests)",
+            "ChatView.browser.test.tsx (20 tests)",
+            "ChatMarkdown.browser.test.tsx (70 tests)",
+            "roam/references.test.ts (10 tests)",
+        ]
     suites = re.findall(r"Tests\s+(\d+) passed \((\d+)\)", text)
     helpers = re.search(r"(?:ℹ|#) pass (\d+)", text)
     if (
@@ -109,7 +121,11 @@ def evidence(log):
         or len(suites) != 2
         or any(a != b for a, b in suites)
         or int(suites[0][0]) < 6
-        or int(suites[1][0]) < 265
+        or (
+            int(suites[1][0]) != 261
+            if sys.platform == "darwin"
+            else int(suites[1][0]) < 265
+        )
         or not all(m in text for m in markers)
     ):
         raise Review("Verification suite incomplete")
@@ -123,17 +139,24 @@ def evidence(log):
 
 def fingerprint(tag):
     # Bind work to the reviewed source and tests, not to unrelated Git edits.
-    sha = hashlib.sha256(RECIPE.encode())
-    files = [patch(tag if tag in PINS else BASE), ROOT / "package-lock.json"]
+    sha = hashlib.sha256((RECIPE + sys.platform).encode())
+    files = [patch(baseline_for(tag)), ROOT / "package-lock.json"]
     for folder in ["updates", "checks", "helper"]:
         files.extend(
             sorted(
                 p
                 for p in (ROOT / folder).glob("*")
                 if p.is_file()
-                and p.suffix in {".py", ".ts", ".sh", ".cjs", ".js", ".html"}
+                and p.suffix in {".py", ".ts", ".sh", ".cjs", ".js", ".html", ".swift"}
                 and p.name
-                not in {"test_updates.py", "nightly.py", "publish.py", "service.sh"}
+                not in {
+                    "test_updates.py",
+                    "nightly.py",
+                    "publish.py",
+                    "service.sh",
+                    "mac_cli.py",
+                    "mac.sh",
+                }
             )
         )
     for f in sorted(set(files).union(OVERLAY.values())):
@@ -147,7 +170,9 @@ def step(phase, work, log):
     print(f"{phase} · {log}", flush=True)
     with log.open("ab") as out:
         result = subprocess.run(
-            [ROOT / "updates/sandbox.sh", phase, work],
+            [sys.executable, "-EsB", ROOT / "updates/macos_sandbox.py", phase, work]
+            if sys.platform == "darwin"
+            else [ROOT / "updates/sandbox.sh", phase, work],
             check=False,
             stdout=out,
             stderr=out,
@@ -168,7 +193,7 @@ def build(work, tag, sha, inputs, log, progress):
     checkout(work, tag, sha)
     progress("applying")
     allowed = apply(work, tag)
-    source_tag = tag if tag in PINS else BASE
+    source_tag = baseline_for(tag)
     identity = hashlib.sha256((tag + sha + inputs).encode()).hexdigest()
     lock = digest(work / "pnpm-lock.yaml")
     protected = {name: digest(regular(work, name)) for name in allowed if name != ROUTE}

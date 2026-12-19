@@ -9,6 +9,13 @@ __pycache__/
 .venv/
 .DS_Store
 *.AppImage
+*.app/
+*.dmg
+*.plist
+*.keychain*
+*.p12
+*.mobileprovision
+*.scpt
 *.sqlite*
 *.zip
 *.tar*

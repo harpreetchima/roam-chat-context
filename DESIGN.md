@@ -84,6 +84,12 @@ The user chooses when to install and trust the folder. Keep a verified installat
 
 ### Progress and decisions
 
+**Unreleased macOS port.** The Apple silicon stable desktop [v0.1.16](https://github.com/pingdotgg/t3code/commit/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff) has the custom frontend bridge, desktop origin and bundled recovery used here. Its release commit, signed application archive and CLI match. Use the reviewed 6145 integration patch and existing overlay. Stable needs one extra React atom import in Settings. The remaining changes use the three-way merge, additive translation merge and regenerated route tree. The stable test baseline has 261 tests in the same twelve web suites. Keep the nightly threshold and Linux loader bytes unchanged.
+
+[Mac setup](SETUP.md#macos-on-apple-silicon) describes the manual installation. [Desktop verification](updates/macos.py) checks the publisher, Gatekeeper, version, pinned app archive and CLI. [Sandbox profiles](updates/macos_sandbox.py) separate dependency downloads from local execution. Verification permits the loopback traffic needed for fixtures, denies existing listeners and the helper port, and blocks the normal Keychain and launchctl. Mac tests share the graphical session and use mock Chromium key storage. The packaged test redirects only the disposable renderer’s helper requests to an ephemeral synthetic graph. It checks loading, reloading, pairing, zero initial grants, same-version fallback and bundled recovery before publication. The test-only outer sandbox remains in effect for Electron subprocesses.
+
+[LaunchAgent management](updates/mac_cli.py) checks the checkout and job before making changes. The [native bridge](helper/keychain.swift) stores generic passwords under random slot IDs. Graph grants, enrollment, per-project sessions and model context retain the v2 protocol. No macOS update job is installed. Future stable commits and app archives need new pins and verification before use.
+
 **December 17, 2026.** All four local implementation steps passed their source distribution checks.
 
 - **R1.** Started a separate history. Original code uses the [MIT license](LICENSE). Retained the complete [upstream notice](LICENSE-T3). The [release check](scripts/check-release.py) reads a Git archive, checks its file types and notice, and flags likely private paths or credentials. Review commit identities and private identifiers separately. Never archive the working directory.

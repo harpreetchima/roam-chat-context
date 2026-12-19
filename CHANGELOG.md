@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Apple silicon macOS support for the official T3 Code (Beta) v0.1.16 stable desktop. The installer verifies the signed app and bundled CLI, builds the shared frontend, stores graph keys in Keychain and runs the helper as a per-user LaunchAgent.
+- Manual macOS checks and same-version recovery, including disposable desktop pairing, reload and bundled fallback checks. Linux nightly discovery and opt-in scheduling remain available.
+
 ## [0.10.0] - 2026-12-19
 
 The first standalone release of Roam Chat Context brings notes from hosted Roam Research graphs into local T3 Code Nightly chats on Arch-family Linux (x86-64). Check the [tested nightlies](DESIGN.md#progress-and-decisions) and follow the [installation guide](README.md#install) to build a matching frontend.
