@@ -15,6 +15,7 @@ TOP = {
     "LICENSE",
     "LICENSE-T3",
     "README.md",
+    "CHANGELOG.md",
     "SETUP.md",
     "DESIGN.md",
     "install.sh",

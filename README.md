@@ -1,62 +1,123 @@
 # Roam Chat Context
 
-**Unofficial integration.** Independent of T3 Tools Inc. and Roam Research.
+Ask Codex or Claude Code about your Roam Research notes directly in T3 Code desktop chat. Type `((` to find a block or `[[` to find a page. When a reply cites a block, you can read its text inline and open the original in Roam.
 
-Bring Roam Research references into T3 Code desktop chat. Type `[[Pag` to find a page, type `((idea` to search blocks, or paste a reference such as `((abc123XYZ))`. Pick a source with the arrow keys and Enter or Tab. The model receives the selected block’s text when the message runs. Resolved references in chat open the source and offer copy actions.
+**Unofficial integration.** This project is independent of T3 Tools Inc. and Roam Research.
 
-This source-only integration works with the official desktop app through [T3’s custom frontend support](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md). You keep your installed desktop. A local builder fetches matching upstream source, applies the integration and verifies a web build. No separate T3 fork, Roam extension or open Roam window is required.
+## What the model sees
+
+Suppose a block on `[[Venue notes]]` says *Confirm the venue by Friday.* If you want the model to tell you the deadline, cite the block.
+
+| In the composer | What gets attached when you send or queue |
+| --- | --- |
+| Type `((confirm the` and select the block | The block text, its page title and source identifiers. The model can answer “Friday.” |
+| Type `[[Ven` and select **Venue notes** | The page title and source identifiers. The deadline stays on the page. |
+| Paste a block reference like `((abc123XYZ))` | The matching block. If more than one graph matches, you choose which one to use. |
+
+A local helper searches your Roam graphs (collections of notes) through Roam’s cloud API. Roam can stay closed.
+
+**What gets shared** — Each graph enabled for the project receives search terms as you type. Your model provider gets the cited context when the message runs. T3 saves citations with messages, so editing a note or removing access later leaves earlier copies intact. Use backticks for literal examples.
 
 ## Before you start
 
-- **Target** — Arch-family Linux on x86-64 with a graphical systemd user session, a Secret Service keyring, working unprivileged Bubblewrap and at least 10 GiB free for a build. Tested on Omarchy. Other distributions may use a different dynamic loader or browser libraries.
-- **Desktop** — install the official T3 Code Nightly and its CLI. Check that `t3 --version` matches your desktop and prints a tag like `t3 v0.1.17-nightly.20261217.6373`. Stable releases, remote clients and phones are outside this version. Use a local main chat with one Codex or Claude Code model.
-- **Roam** — use a dedicated read-only Backend API key for each hosted graph. Encrypted graphs cannot be read through this integration. Start with harmless test content.
-- **Trust** — a custom frontend has desktop privileges, including access to conversations, connected environments and commands. Review this checkout and its updates. Enable unattended builds only if you trust the upstream release and dependency sources.
+- **Desktop** — Use the official T3 Code Nightly desktop and its matching `t3` CLI. This version supports one Codex or Claude Code model in a local project’s main chat. Stable T3, phones, remote clients, side chats and multi-model sends are outside its scope.
+- **Linux** — Use Arch-family Linux on x86-64 (tested on Omarchy), a graphical systemd user session, an unlocked Secret Service keyring and working unprivileged Bubblewrap. Allow at least 10 GiB free and internet access for the build.
+- **Roam** — You’ll need permission to create a [read-only API token](https://roamdocs.fyi/help/create-api-tokens) for a hosted, unencrypted graph.
+- **Trust** — A [custom frontend](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md) can access your conversations, connected environments and commands. Review the source before installing. Enable unattended builds only if you trust the upstream releases and dependencies.
 
 ## Install
 
-Keep this repository in a permanent, user-owned directory, for example `~/src/roam-chat-context`. The service runs from that path. Use paths without spaces or special characters. No global pnpm, Vite+ or T3 source checkout is needed.
+Keep your existing T3 desktop. The installer builds just the chat interface and installs a local helper. No separate T3 fork or Roam extension is required.
 
-Install missing packages through your distribution. On an up-to-date Arch system the typical prerequisites are
+Clone or extract this repository into a permanent directory you own, such as `~/src/roam-chat-context`. The helper runs from there. Avoid spaces and special characters in the path.
+
+On an up-to-date Arch system, install any missing prerequisites. The installer requires Node.js 24 or newer and system Python 3.11 or newer.
 
 ```bash
 sudo pacman -S --needed git nodejs npm python python-yaml libsecret zenity bubblewrap libarchive xorg-server-xvfb ca-certificates
 ```
 
-Use Node.js 24 or newer and system Python 3.11 or newer. Have an unlocked Secret Service provider such as GNOME Keyring. Run the following commands **as your desktop user** from the repository directory.
+Open a terminal in the repository root. Run the remaining commands as your regular desktop user.
+
+```bash
+t3 --version
+./install.sh --check
+```
+
+Confirm the printed nightly matches the desktop you run. Wait for **Prerequisites verified**. Then install with manual update checks.
+
+```bash
+./install.sh
+```
+
+The first build takes several minutes. After testing the frontend, the installer starts the helper, enables it at login and prints a folder path, normally `~/.local/share/roam-chat-context-frontend`.
+
+Save unsent drafts. In T3, press **Alt** if the menu is hidden, choose **View → Use Custom Frontend…**, and select the printed folder. Choose **Trust and Use** to reload the window. You should now see **Settings → Roam Research**.
+
+## Connect a graph
+
+1. Open **Settings → Roam Research**. From the repository root, run `./roam.sh connect`. Enter the code from the desktop dialog in Settings within ten minutes and choose **Connect Roam**. Pair once per profile. Pairing a new profile revokes the previous one.
+2. In Roam, open **Settings → Graph → + New API Token** and select **read-only**. In T3, choose **Add graph**, enter the graph name from its URL and paste the token into **API key**. Keep the token and pairing code out of chat.
+3. Choose **Test connection**. Look for **Read access verified**, then choose **Save**. The helper stores the key in your desktop keyring. The test confirms read access but cannot rule out edit access.
+4. Choose **Project access**, select a local project and click **Done**. Each graph starts with no projects selected. Repeat for any other graphs you want to search from this project.
+
+### Try it without sending a message
+
+In an empty draft in that project, type `((` followed by at least two characters from a harmless block you know. Look for an excerpt and graph name. Highlight a result with the arrow keys and press **Tab** or **Enter** while the menu is open. You should see the reference in your draft. Clear the draft to finish the check.
+
+You can also type `[[` to search page titles. Results from multiple graphs are interleaved. There is no default graph. If a pasted reference is ambiguous, choose a source or press **Escape** to keep editing.
+
+Click a resolved reference in a reply to **Copy text**, **Copy reference** or **Open in Roam**. The label **Current in Roam** means the app fetched text for display after the reply finished. That lookup never changes the model’s earlier input.
+
+## Updates, recovery and removal
+
+Run `./nightly.sh check` to check for compatible frontends now. To enable daily checks at 3 AM local time, run `./nightly.sh install 03:00`. You decide when to upgrade T3 itself.
+
+If the interface stops loading, choose **View → Restore Bundled Frontend**. This clears the folder selection. Follow the [recovery steps](SETUP.md#when-a-nightly-changes) to select it again after a matching build is ready.
+
+- [Check a connection](SETUP.md#check-a-connection-without-sending-a-message) or [change the schedule](SETUP.md#control-updates).
+- [Remove the helper and credentials](SETUP.md#data-and-removal). Switch back to bundled T3 before deleting the frontend folder.
+- Read the [changelog](CHANGELOG.md) and [tested nightly versions](DESIGN.md#progress-and-decisions).
+
+To contribute, find the [relevant component](#where-to-make-changes) and run the [quick checks](#verify-a-change). Changes to the composer, provider context or patches also need the full frontend build.
+
+## Technical reference
+
+### Where to make changes
+
+| Area | Entry points and behavior |
+| --- | --- |
+| Graph settings | [RoamSettings.tsx](frontend/components/settings/RoamSettings.tsx) manages pairing, connection tests and project grants. [catalog.ts](helper/catalog.ts) stores graph metadata, checks grants and uses Secret Service for keys. |
+| Search and lookup | [Composer.tsx](frontend/roam/Composer.tsx) starts suggestions. [client.ts](frontend/roam/client.ts) combines results and resolves choices. [roam.ts](helper/roam.ts) calls Roam’s search and query endpoints. |
+| Message context | [references.ts](frontend/roam/references.ts) parses references, binds selections to graph identities and builds saved citations. [Inline.tsx](frontend/roam/Inline.tsx) prefers the saved text and can look up at most ten additional block IDs per completed reply. |
+| Desktop connection | [transport.ts](frontend/roam/transport.ts) retains desktop authorization in IndexedDB and requests project sessions from the [helper](helper/listener.ts) at `127.0.0.1:39548`. Both ends share [wire.ts](helper/wire.ts). |
+| T3 integration | [source.py](updates/source.py) pins upstream revisions and patch digests. It applies [patches](patches/) and copies [frontend modules](frontend/) and the shared wire file into a disposable T3 checkout. Edit the originals in this repository. |
+| Build and recovery | [nightly.py](updates/nightly.py) discovers releases. [build.py](updates/build.py) fingerprints inputs and verifies tests. [publish.py](updates/publish.py) stages assets. [loader.js](updates/loader.js) selects an exact version at startup. |
+
+[install.sh](install.sh) uses [package-lock.json](package-lock.json) for the local toolchain. On a fresh installation, `--daily` opts into 03:00 local time and `--daily 04:45` sets a custom time. Reinstalling without a scheduling flag preserves the timer setting. See [storage paths](SETUP.md#data-and-removal) for the XDG directories and keyring service.
+
+### Verify a change
+
+Run these quick checks from a separate development checkout. `npm ci` replaces its dependency directory.
+
+```bash
+npm ci --include=dev --ignore-scripts --no-audit --no-fund
+npm test
+/usr/bin/python3 -B -m unittest discover -s updates
+/usr/bin/python3 -B -m unittest discover -s tests
+```
+
+The helper tests use synthetic graphs and an in-memory keyring. The Python suites check patch application, build selection, recovery and timer behavior with temporary files and a simulated service manager. Before sharing, run `/usr/bin/python3 -B scripts/check-release.py --staged` for the Git index or omit `--staged` for the committed tree. Review the archive and commit identities as well.
+
+For a full build, use a fresh account with the [installation prerequisites](#before-you-start). Start in the repository root.
 
 ```bash
 ./install.sh --check
 ./install.sh --prepare-only
 ```
 
-The first command checks local prerequisites, including the isolated display. The second installs locked tooling and downloads Chromium, upstream source, dependencies, Electron and the matching official AppImage. It runs tests and launches the packaged desktop in a disposable profile. It leaves desktop preferences and user services alone. The first build can take several minutes. Preparation is optional and intended for a fresh installation.
+This downloads build tools and a matching desktop, runs [frontend checks](checks/verify.sh) and [provider replays](checks/RoamContext.integration.test.ts), then tests launch and reload in a disposable profile. It stages the build without enabling services or changing the selected frontend. Look for **Prepared only**. If it fails, `./nightly.sh status` lists the build state and log path. These checks use simulated Roam data and send no live model requests.
 
-Choose **one** installation command. Both reuse a matching verified build, enable the helper at login and prepare the managed folder. They never upgrade the desktop itself.
+### License and attribution
 
-| Command | Frontend update checks |
-| --- | --- |
-| `./install.sh` | Manual on a fresh installation. Keeps an existing timer setting. |
-| `./install.sh --daily` | Enables a daily check at 03:00 local time, or the time already set. |
-| `./install.sh --daily 04:45` | Enables a daily check at the specified local time. |
-
-Save drafts first. In T3, open **View → Use Custom Frontend…** and select the exact folder printed by the installer. Its default location is `~/.local/share/roam-chat-context-frontend`. Select the folder itself, including its top-level loader. The window reloads.
-
-## Connect a graph
-
-1. Open **Settings → Roam Research**. In a terminal in this repository, run `./roam.sh connect`. Enter the one-time code in Settings and choose **Connect Roam**. The code expires after ten minutes. Pairing authorizes one desktop profile and replaces previous authorization. Ordinary restarts reuse it.
-2. Choose **Add graph**. Enter the graph name from its URL and the dedicated key in **API key**. Keep both the key and pairing code out of chat. **Test connection** verifies reads. **Save** verifies again and stores the key in your desktop keyring. Successful reads cannot guarantee a read-only key.
-3. Choose **Project access**, select the local project and click **Done**. New graphs start with no projects. Repeat for more graphs. Searches cover all graphs granted to the project. There is no default graph.
-4. In that project, type `[[` or `((` followed by at least two search characters. Pick a result and check its graph before sending. Press Escape to cancel a choice. Pasted references with several possible sources prompt for a choice. Use backticks to show a literal reference.
-
-**What leaves your computer** — the helper sends search fragments and lookups to the authorized Roam graphs. Block text, page titles and source identifiers can persist in queued messages and chat history. Your model provider receives cited context when the message runs. Page references include the title without the page body or children. A fresh display lookup marked **Current in Roam** does not update prior model context. Removing access leaves saved snapshots in history.
-
-The local helper listens on `127.0.0.1:39548`. Its enrollment key and graph metadata are local to your account. The desktop retains its authorization in its profile. The custom frontend handles keys during entry. Only use a trusted frontend and desktop session.
-
-## Updates, recovery and removal
-
-See the [operations guide](SETUP.md) for verification, daily schedules, recovery after a nightly change, data storage and removal. For how matching builds and isolation work, read the [development plan and test record](DESIGN.md).
-
-## License and attribution
-
-[MIT](LICENSE) covers original connector code. Portions of the integration patches and adapted T3 source are covered by [T3’s MIT notice](LICENSE-T3). This independent project is unaffiliated with T3 Tools Inc. and Roam Research. Product names identify compatibility. No compiled desktop or frontend is distributed here. See the upstream [trademark policy](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md) before redistributing builds.
+[MIT](LICENSE) covers original connector code. [T3’s MIT notice](LICENSE-T3) covers upstream code in the patches and adapted source. This repository distributes source only. See the [upstream trademark policy](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md) before redistributing builds.
