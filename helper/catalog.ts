@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { cloud, Failure, type Graph, validName } from "./roam.ts";
+import { connectGraph, Failure, type Graph, validName } from "./roam.ts";
 import { requireInput, reference } from "./input.ts";
 import { allowsProject, scopeEnvironment, validScope, type ProjectAccess } from "./access.ts";
 
@@ -95,11 +95,11 @@ export async function verify(graph: Graph, signal: AbortSignal) {
 export function parseToken(value: unknown) {
   requireInput(typeof value === "string");
   const token = value.trim().replace(/^Bearer\s+/i, "");
-  requireInput(/^roam-graph-token-[\w-]{1,1024}$/.test(token));
+  requireInput(/^roam-graph-(?:local-)?token-[\w-]{1,1024}$/.test(token));
   return token;
 }
 
-export function openCatalog(dir: string, vault: Vault, create = cloud) {
+export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   const file = join(dir, "graphs.json");
   let db: Manifest;
   try {

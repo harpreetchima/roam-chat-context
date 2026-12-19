@@ -1,3 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 export type Kind = "block" | "page";
 export type Reference = { kind: Kind; uid?: string; title?: string };
 export type Hit = { kind: Kind; graph: string; uid: string; title: string; text: string };
@@ -82,6 +86,103 @@ export function cloud(name: string, token: string, send: typeof fetch = fetch): 
     throw new Failure(502, "redirect");
   }
 
+  return graphReader(name, {
+    query: (query, targets, signal) => post("q", { query, args: [targets] }, signal),
+    async candidates(kind, fragment, signal) {
+      const matches = await post(
+        "search",
+        {
+          "search-str": fragment,
+          "search-pages": kind === "page",
+          "search-blocks": kind === "block",
+          "hide-code-blocks": true,
+          limit: 12,
+          pull: "[:block/uid]",
+        },
+        signal,
+      );
+      return matches.map((m) => (m as Record<string, unknown>)?.[":block/uid"]);
+    },
+  });
+}
+
+// Follow Roam Desktop's port discovery. Never accept a host or URL from the file.
+async function desktopPort(file: string) {
+  try {
+    const { port } = JSON.parse(await readFile(file, "utf8"));
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) return port as number;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 3333;
+  }
+  throw new Failure(400, "invalid-config");
+}
+
+// Roam Desktop handles the open graph. Local credentials never use the hosted API.
+export function connectGraph(
+  name: string,
+  token: string,
+  send: typeof fetch = fetch,
+  portFile = join(homedir(), ".roam-local-api.json"),
+): Graph {
+  if (!token.startsWith("roam-graph-local-token-")) return cloud(name, token, send);
+  if (!validName(name) || !/^roam-graph-local-token-[\w-]{1,1024}$/.test(token))
+    throw new Failure(400, "invalid-config");
+
+  async function call(action: "q" | "data.ai.search", args: unknown[], signal: AbortSignal) {
+    const port = await desktopPort(portFile);
+    const response = await send(`http://127.0.0.1:${port}/api/${name}`, {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ action, args, expectedApiVersion: "1.1.5" }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if ([401, 403].includes(response.status)) throw new Failure(403, "reauthorize");
+      if (response.status === 429) throw new Failure(429, "rate-limited");
+      throw new Failure(502, "backend");
+    }
+    const data = (await response.json()) as { success?: boolean; result?: unknown };
+    if (data?.success !== true) throw new Failure(502, "backend");
+    return data.result;
+  }
+
+  return graphReader(name, {
+    async query(query, targets, signal) {
+      const rows = await call("q", [query, targets], signal);
+      if (!Array.isArray(rows)) throw new Failure(502, "malformed");
+      return rows;
+    },
+    async candidates(kind, fragment, signal) {
+      const result = await call(
+        "data.ai.search",
+        [
+          {
+            query: fragment,
+            scope: kind === "page" ? "pages" : "blocks",
+            offset: 0,
+            limit: 12,
+            includePath: false,
+            maxDepth: 0,
+          },
+        ],
+        signal,
+      );
+      const matches = (result as { results?: unknown })?.results;
+      if (!Array.isArray(matches)) throw new Failure(502, "malformed");
+      // Discard raw snippets. Resolve IDs through the same visibility checks as cloud.
+      return matches.map((row) => row?.uid);
+    },
+  });
+}
+
+type Reader = {
+  query: (query: string, targets: string[], signal: AbortSignal) => Promise<unknown[]>;
+  candidates: (kind: Kind, fragment: string, signal: AbortSignal) => Promise<unknown[]>;
+};
+
+function graphReader(name: string, reader: Reader): Graph {
   async function resolve(refs: Reference[], signal: AbortSignal) {
     const hits: Hit[] = [];
     for (const key of ["block", "page", "title"] as const) {
@@ -93,7 +194,7 @@ export function cloud(name: string, token: string, send: typeof fetch = fetch): 
       );
       if (!targets.size) continue;
       const query = key === "block" ? blocks : pages(key === "title");
-      const rows = await post("q", { query, args: [[...targets]] }, signal);
+      const rows = await reader.query(query, [...targets], signal);
       for (const row of rows) {
         if (!Array.isArray(row)) throw new Failure(502, "malformed");
         const [uid, title, text] = row;
@@ -120,23 +221,8 @@ export function cloud(name: string, token: string, send: typeof fetch = fetch): 
     name,
     resolve,
     async search(kind, fragment, signal) {
-      const matches = await post(
-        "search",
-        {
-          "search-str": fragment,
-          "search-pages": kind === "page",
-          "search-blocks": kind === "block",
-          "hide-code-blocks": true,
-          limit: 12,
-          pull: "[:block/uid]",
-        },
-        signal,
-      );
-      const ids = [
-        ...new Set(
-          matches.map((m) => (m as Record<string, unknown>)?.[":block/uid"]).filter(validUid),
-        ),
-      ].slice(0, 12);
+      const matches = await reader.candidates(kind, fragment, signal);
+      const ids = [...new Set(matches.filter(validUid))].slice(0, 12);
       const hits = await resolve(
         ids.map((uid) => ({ kind, uid })),
         signal,

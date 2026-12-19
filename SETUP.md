@@ -57,6 +57,8 @@ tag=$(t3 --version | cut -d' ' -f2)
 
 The helper should be enabled and active. Verification checks the matching build on disk, its loader and asset hashes. An open window can still be using an older version. Check the actual window under **Settings → Roam Research**. **Test connection** performs a new read. For an end-to-end check, use an empty draft in an authorized project. Type `[[` and two letters from a known harmless page, then cancel and clear just that draft. Do the same with `((` for blocks. Those searches contact Roam. Neither requires sending a model message.
 
+For a local token, open and unlock the graph in Roam Desktop on the computer where you created the token. Check that you chose **Local API Tokens** and granted read access. The helper uses the port in `~/.roam-local-api.json` (default 3333 if the file is absent) and contacts only `127.0.0.1` for this graph. It uses Roam Desktop API 1.1. If you switch token types, use **Replace key** and test again. You can keep your existing T3 pairing.
+
 If Settings is missing, check the running app’s version against the CLI and confirm the managed folder is selected. If the keyring is locked, unlock it, run `./roam.sh restart` and click **Reconnect**. Use `./roam.sh connect` only for a new or forgotten profile. **Replace key** tests a replacement before switching. **Project access** applies independently to each graph. If several graphs match a reference, select the source explicitly.
 
 ## Control updates

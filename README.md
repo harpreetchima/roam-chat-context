@@ -14,7 +14,7 @@ Suppose a block on `[[Venue notes]]` says *Confirm the venue by Friday.* To ask 
 | Type `[[Ven` and select **Venue notes** | The page title and source identifiers. The deadline stays on the page. |
 | Paste a block reference such as `((abc123XYZ))` | The matching block. If several graphs match, you choose the source. |
 
-A local helper searches your Roam graphs (collections of notes) through Roam’s cloud API. Roam can stay closed. You keep your existing T3 desktop and load a matching chat interface. No separate T3 fork or Roam extension is required.
+A local helper searches your Roam graphs (collections of notes). For encrypted graphs, keep the graph open and unlocked in Roam Desktop. For unencrypted graphs, you can also use the cloud API with Roam closed. You keep your existing T3 desktop and load a matching chat interface. No separate T3 fork or Roam extension is required.
 
 **Before connecting a graph**, decide which projects can search it. New graphs cover **all current and future local projects** by default. Each enabled graph receives search terms as you type. T3 saves cited context with sent and queued messages. Removing access later leaves those copies intact. Use backticks for literal examples.
 
@@ -29,7 +29,7 @@ A local helper searches your Roam graphs (collections of notes) through Roam’s
 
 Use one Codex or Claude Code model in a local project’s main chat. The connector does not support Windows, Intel Macs, other macOS builds of T3, remote clients, phones, side chats or multi-model sends.
 
-You need Node.js 24 or newer, npm, Git, Python 3.11 or newer, internet access and permission to create a [read-only API token](https://roamdocs.fyi/help/create-api-tokens) for a hosted, unencrypted Roam graph.
+You need Node.js 24 or newer, npm, Git, Python 3.11 or newer, internet access and permission to create a read-only token for your graph.
 
 **Review the source before installation.** A [custom frontend](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md) can read conversations, access connected environments and run commands. The installer downloads upstream source, dependencies and test tools.
 
@@ -82,8 +82,17 @@ In T3, choose **View → Use Custom Frontend…** and select the printed folder,
 
 ## Connect a graph
 
+Choose a **read-only** token in Roam under **Settings → Graph**. An append-only token cannot search notes.
+
+| Graph | Token to create | When searching |
+| --- | --- | --- |
+| Encrypted graph, or an unencrypted graph open in Roam Desktop | **Local API Tokens → New Local Token** on this computer | Keep the graph open and unlocked. The helper sends searches to [Roam Desktop](https://github.com/Roam-Research/roam-tools) on this computer. |
+| Unencrypted hosted graph | [**API tokens → New API Token**](https://roamdocs.fyi/help/create-api-tokens) | Searches go to Roam’s cloud API. Roam can stay closed. |
+
+The helper selects the API from the token. Local searches never fall back to the cloud. When you send a citation, T3 still shares the selected context with the model and saves it in the conversation.
+
 1. Open **Settings → Roam Research**. From the repository root, run `./roam.sh connect`. Enter the code from the desktop dialog in Settings within ten minutes and choose **Connect Roam**. Pairing a new profile replaces the previous one.
-2. In Roam, open **Settings → Graph → + New API Token** and choose **read-only**. In T3, choose **Add graph**, enter the graph name from its URL and paste the token into **API key**. Keep both the key and pairing code out of chat.
+2. In T3, choose **Add graph**, enter the graph name from its URL and paste the token into **API key**. Keep both the key and pairing code out of chat.
 3. To start with no projects enabled, clear **All local projects by default** before saving. Otherwise leave it checked.
 4. Choose **Test connection**. Look for **Read access verified**, then choose **Save**. The helper stores the key in Keychain on macOS or Secret Service on Linux. The test confirms the key can read the graph but cannot rule out edit access.
 

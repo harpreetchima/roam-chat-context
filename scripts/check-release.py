@@ -101,7 +101,7 @@ def audit():
                 or SENSITIVE.search(content)
                 or any(
                     key not in FIXTURES
-                    for key in re.findall(r"roam-graph-token-([\w-]+)", content)
+                    for key in re.findall(r"roam-graph-(?:local-)?token-([\w-]+)", content)
                 )
             ):
                 raise SystemExit(f"Review potential private data in {entry.name}")
@@ -109,7 +109,7 @@ def audit():
         raise SystemExit(f"Missing required files: {sorted(missing)}")
     if not staged:
         metadata = git("log", "--all", "--format=%an <%ae>%n%cn <%ce>%n%B").decode()
-        if SENSITIVE.search(metadata) or "roam-graph-token-" in metadata:
+        if SENSITIVE.search(metadata) or re.search(r"roam-graph-(?:local-)?token-", metadata):
             raise SystemExit("Inspect Git metadata for sensitive content")
     print(
         f"PASS {len(files)} source files. Manually review author identities and history before sharing."
