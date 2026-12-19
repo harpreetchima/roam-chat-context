@@ -8,6 +8,9 @@ process.umask(0o077);
 const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "roam-chat-context");
 const code = join(process.env.XDG_RUNTIME_DIR!, "roam-chat-context", "authorize");
 mkdirSync(dir, { recursive: true, mode: 0o700 });
+const ready = join(process.env.XDG_RUNTIME_DIR!, "roam-chat-context", "ready");
+rmSync(ready, { force: true });
+rmSync(code, { force: true });
 const catalog = openCatalog(dir, desktopVault);
 const listener = await listenV2(catalog, dir, {
   port: connectorPort,
@@ -17,5 +20,8 @@ const listener = await listenV2(catalog, dir, {
   },
 });
 process.on("SIGUSR1", () => void listener.issue());
-process.on("SIGTERM", () => void listener.close());
-writeFileSync(join(process.env.XDG_RUNTIME_DIR!, "roam-chat-context", "ready"), "2");
+process.on("SIGTERM", () => {
+  rmSync(ready, { force: true });
+  void listener.close();
+});
+writeFileSync(ready, String(process.pid), { mode: 0o600, flag: "wx" });

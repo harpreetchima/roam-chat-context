@@ -4,11 +4,12 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 from build import regular
-from source import ROOT, SHA, TAG, Quarantine, Review, digest, parse
+from source import ROOT, SHA, STABLE, TAG, Quarantine, Review, digest, parse
 
 HEX = re.compile("[a-f0-9]{64}")
 
@@ -31,6 +32,18 @@ def atomic(path, value):
         Path(tmp).unlink(missing_ok=True)
 
 
+def loader(name):
+    # Keep the trusted Linux entry byte-identical. On macOS allow only the
+    # one reviewed stable tag, before even requesting a pointer.
+    contents = (ROOT / "updates" / name).read_bytes()
+    if name == "loader.js" and sys.platform == "darwin":
+        check = b"!nightly.test(tag)"
+        if contents.count(check) != 1:
+            raise Review("Review desktop version guard")
+        contents = contents.replace(check, f'tag !== "{STABLE}"'.encode())
+    return contents
+
+
 def initialize(folder):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if folder.resolve() != folder or folder.stat().st_mode & 0o022:
@@ -42,16 +55,16 @@ def initialize(folder):
             raise Review("Redirected publication path")
     for name in ["loader.js", "index.html"]:
         target = folder / name
-        source = ROOT / "updates" / name
+        source = loader(name)
         if target.exists():
-            if digest(regular(folder, name)) != digest(source):
+            if regular(folder, name).read_bytes() != source:
                 raise Review(
                     "Managed loader changed. Review before replacing the trusted entry."
                 )
         else:
             temp = folder / (name + ".new")
             with temp.open("xb") as f:
-                f.write(source.read_bytes())
+                f.write(source)
             temp.replace(target)
 
 

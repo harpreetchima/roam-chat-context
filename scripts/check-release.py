@@ -24,9 +24,22 @@ TOP = {
     "package.json",
     "package-lock.json",
 }
+REQUIRED = TOP | {
+    "helper/access.ts",
+    "helper/keychain.swift",
+    "checks/keychain.ts",
+    "checks/isolation.cjs",
+    "checks/settings.cjs",
+    "updates/mac.sh",
+    "updates/mac_cli.py",
+    "updates/macos.py",
+    "updates/macos_sandbox.py",
+    "updates/sandbox.sh",
+    "updates/units.sh",
+}
 SOURCE = {
     "frontend": {".ts", ".tsx"},
-    "helper": {".ts"},
+    "helper": {".ts", ".swift"},
     "checks": {".cjs", ".ts", ".sh"},
     "tests": {".py"},
     "scripts": {".py"},
@@ -67,6 +80,7 @@ def audit():
                         path.suffix not in SOURCE.get(path.parts[0], set())
                         or any(
                             part.startswith(".")
+                            or part.endswith((".app", ".framework", ".bundle", ".dSYM"))
                             or part in {"node_modules", "dist", "builds"}
                             for part in path.parts
                         )
@@ -91,7 +105,7 @@ def audit():
                 )
             ):
                 raise SystemExit(f"Review potential private data in {entry.name}")
-    if missing := TOP - files:
+    if missing := REQUIRED - files:
         raise SystemExit(f"Missing required files: {sorted(missing)}")
     if not staged:
         metadata = git("log", "--all", "--format=%an <%ae>%n%cn <%ce>%n%B").decode()

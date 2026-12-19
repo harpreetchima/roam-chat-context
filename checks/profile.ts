@@ -9,7 +9,9 @@ import { openCatalog, type Vault } from "../helper/catalog.ts";
 import { listenV2 } from "../helper/listener.ts";
 const checkout = process.env.T3_CHECKOUT;
 if (!checkout) throw new Error("Missing disposable checkout");
-const electron = join(checkout, "apps/desktop/node_modules/electron/dist/electron");
+const mac = process.platform === "darwin";
+const electron = join(checkout, "apps/desktop/node_modules/electron/dist",
+  mac ? "Electron.app/Contents/MacOS/Electron" : "electron");
 const dir = mkdtempSync(join(tmpdir(), "roam-chat-context-test-"));
 try {
   const script = join(dir, "transport.js");
@@ -53,11 +55,12 @@ try {
         delete env.ELECTRON_RUN_AS_NODE;
         const child = spawn(
           electron,
-          [resolve(import.meta.dirname, "profile.cjs"), dir, scheme, phase, String(server.port)],
+          [...(mac ? ["--no-sandbox", "--use-mock-keychain", "--disable-background-networking"] : []),
+           resolve(import.meta.dirname, "profile.cjs"), dir, scheme, phase, String(server.port)],
           { stdio: "inherit", env, timeout: 25000 },
         );
-        const [status] = await once(child, "exit");
-        if (status !== 0) throw new Error("Profile check failed");
+        const [status, signal] = await once(child, "exit");
+        if (status !== 0) throw new Error("Profile check failed " + (signal ?? status));
       } finally {
         await server.close();
       }

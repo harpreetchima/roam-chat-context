@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$(realpath "$0")")"
+if [[ $OSTYPE == darwin* ]]; then source updates/mac.sh install "$@"; fi
 source updates/units.sh
 
 mode=install
@@ -61,7 +62,8 @@ fi
 mkdir -p "$cache" "$state"
 exec 8>"$state/install.lock"
 flock -n 8 || fail 'Another installation is running.'
-npm ci --include=dev --ignore-scripts --no-fund --no-audit
+npm ci --include=dev --include=optional --ignore-scripts --no-fund --no-audit
+[[ -x node_modules/@pnpm/exe.linux-x64/pnpm ]] || fail 'Missing locked Linux pnpm binary.'
 PLAYWRIGHT_BROWSERS_PATH="$cache/browsers" node node_modules/playwright-core/cli.js install --only-shell chromium
 
 if [[ $mode == --prepare-only ]]; then

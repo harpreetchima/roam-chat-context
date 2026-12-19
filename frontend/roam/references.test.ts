@@ -17,7 +17,7 @@ const demo: RoamHit = {
 };
 const other: RoamHit = { ...demo, graph: "Other", text: "Confirm by Monday." };
 const page: RoamHit = { graph: "Demo", kind: "page", uid: "DEMO-PG01", title: "Page A", text: "" };
-const scope = "local-project";
+const scope = JSON.stringify(["local", "project"]);
 const read = vi.spyOn(transport, "read");
 const manage = vi.spyOn(transport, "manage");
 vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => true } });
@@ -38,6 +38,33 @@ function configure(names: string[]) {
 afterEach(() => {
   configure([]);
   vi.resetAllMocks();
+});
+it("enables unseen local projects and respects exclusions when composing and sending", async () => {
+  const future = JSON.stringify(["local", "future"]);
+  const excluded: string[] = [];
+  const graph = {
+    name: "Demo",
+    id: "legacy-Demo",
+    checked: 1,
+    scopes: [],
+    allProjects: { environment: "local", excluded },
+  };
+  const data = { graphs: [graph], revision: 1, cleanup: 0 };
+  applyCatalog(data);
+  const session = sessionFor(future)!;
+  expect(session.graphs).toEqual([{ name: "Demo", id: "legacy-Demo" }]);
+  expect(sessionFor(future)).toBe(session);
+  expect(sessionFor(JSON.stringify(["remote", "project"]))).toBeNull();
+  expect(sessionFor(JSON.stringify(["local", null]))).toBeNull();
+  vi.mocked(read).mockResolvedValue({ hits: [demo] });
+  vi.mocked(manage).mockResolvedValue(data);
+  expect((await prepare(future, "((TEST-0001))", "codex", true))?.records).toHaveLength(1);
+  excluded.push(future);
+  applyCatalog({ ...data, revision: 2 });
+  expect(sessionFor(future)).toBeNull();
+  expect(sessionFor(scope)?.graphs).toHaveLength(1);
+  expect(() => prepare(future, linkFor(demo), "codex", true)).toThrow();
+  await expect(search(session, "block", "test", AbortSignal.timeout(1000))).rejects.toThrow();
 });
 it("supports multiword triggers and leaves escaped, closed and fenced syntax alone", () => {
   for (const [text, kind, query] of [

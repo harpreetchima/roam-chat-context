@@ -11,7 +11,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/pingdotgg/t3code.git"
-TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+")
+STABLE = "v0.1.16"
+NIGHTLY = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+")
+TAG = re.compile(NIGHTLY.pattern + "|" + re.escape(STABLE))
 SHA = re.compile("[a-f0-9]{40}")
 FIRST = "v0.1.17-nightly.20261213.6145"
 BASE = "v0.1.17-nightly.20261217.6360"
@@ -19,15 +21,23 @@ BASE = "v0.1.17-nightly.20261217.6360"
 PINS = {
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "fd06f191af4b380b0a3799764e7f065167db9d7534da9be647eb9f8fa9142911",
+        "d318b494dd44e5eb67a084baa37ebc887221fe3eeb2f77a451f1d7d1dbe6dd9f",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "2b2eacae8af682d8df008751f38a8f4eee43c3732d16d6f4d3812c38675feb45",
+        "7a1a0472e1db6fe7592741cbecfd14d2a904eda50d3a03d591354c82be704dc9",
         "6.3.1",
     ),
 }
+COMMITS = {tag: pin[0] for tag, pin in PINS.items()}
+COMMITS[STABLE] = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
+
+
+def baseline_for(tag):
+    return FIRST if tag == STABLE else tag if tag in PINS else BASE
+
+
 I18N = "apps/web/src/i18n/translations/"
 ROUTE = "apps/web/src/routeTree.gen.ts"
 HOOK = "1b42fbfaa7e27775a8f4194b22533217ff9fa819c09ea1ca49ed0795602d960f"
@@ -91,14 +101,14 @@ def git(repo, *args, env=None, transient=False):
 
 def resolve(tag):
     if not TAG.fullmatch(tag):
-        raise Review("Invalid nightly tag")
+        raise Review("Invalid release tag")
     ref = "refs/tags/" + tag
     rows = git(ROOT, "ls-remote", "--tags", ORIGIN, ref, ref + "^{}", transient=True)
     refs = dict(line.split()[::-1] for line in rows.splitlines())
     sha = refs.get(ref + "^{}", refs.get(ref, ""))
     if not SHA.fullmatch(sha):
         raise Retry("Release tag is not available")
-    if tag in PINS and sha != PINS[tag][0]:
+    if tag in COMMITS and sha != COMMITS[tag]:
         raise Quarantine("Pinned release tag moved")
     return sha
 
@@ -109,7 +119,7 @@ def checkout(work, tag, sha):
     if any(work.iterdir()):
         raise Review("Refusing to use a nonempty checkout")
     git(work, "init", "-q")
-    for version in dict.fromkeys([tag, tag if tag in PINS else BASE]):
+    for version in dict.fromkeys([tag, baseline_for(tag)]):
         ref = "refs/tags/" + version
         git(
             work,
@@ -123,7 +133,7 @@ def checkout(work, tag, sha):
         )
         actual = git(work, "rev-parse", ref + "^{commit}").strip()
         if (version == tag and actual != sha) or (
-            version in PINS and actual != PINS[version][0]
+            version in COMMITS and actual != COMMITS[version]
         ):
             raise Quarantine("Fetched tag disagrees with pinned source")
     git(work, "checkout", "-q", "--detach", sha)
@@ -166,7 +176,7 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=42):
+def paths(recipe, count=43):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
     if len(files) != count or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
@@ -267,6 +277,7 @@ OVERLAY = {
     )
 }
 OVERLAY[WEB + "roam/wire.ts"] = ROOT / "helper/wire.ts"
+OVERLAY[WEB + "roam/access.ts"] = ROOT / "helper/access.ts"
 
 
 def overlay(work):
@@ -286,7 +297,7 @@ def overlay(work):
 
 
 def apply(work, tag, baseline=None):
-    base = baseline or (tag if tag in PINS else BASE)
+    base = baseline or baseline_for(tag)
     recipe = patch(base)
     allowed = paths(recipe, 32)
     if allowed.intersection(OVERLAY):
@@ -319,6 +330,20 @@ def apply(work, tag, baseline=None):
                         dest.read_text(),
                     )
                 )
+        if tag == STABLE:
+            # 6145 already imports this hook for its MCP settings. Stable needs
+            # the same import for useRoamAvailable but none of those MCP changes.
+            name = WEB + "components/settings/useAvailableSettingsSearchItems.ts"
+            dest = work / name
+            if dest.resolve() != dest or not dest.read_text().startswith(
+                "import { useMessages }"
+            ):
+                raise Review("Unexpected stable Settings imports")
+            dest.write_text(
+                'import { useAtomValue } from "@effect/atom-react";\n'
+                + dest.read_text()
+            )
+            git(work, "add", "--", name)
         try:
             git(
                 work,

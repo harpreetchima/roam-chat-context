@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$(realpath "$0")")"
+if [[ $OSTYPE == darwin* ]]; then source updates/mac.sh nightly "$@"; fi
 case "${1:-status}" in
   install|pause|resume|disable) exec ./updates/service.sh "$@" ;;
   status)

@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$(realpath "$0")")"
+if [[ $OSTYPE == darwin* ]]; then source updates/mac.sh roam "$@"; fi
 source updates/units.sh
 unit=$helper
 runtime="${XDG_RUNTIME_DIR:?Run as your desktop user}/roam-chat-context"

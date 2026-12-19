@@ -1,23 +1,36 @@
-// Run only in checks/packaged.sh's isolated display and disposable desktop profile.
+// Run only in a disposable desktop profile inside the platform test sandbox.
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
-const { chromium } = require("/pw");
+const mac = process.platform === "darwin";
+const { chromium } = require(mac ? "playwright-core" : "/pw");
 const tag = process.argv[2];
 const scenario = process.argv[3];
-const state = "/home/build/.t3/userdata";
+const home = mac ? process.env.HOME : "/home/build";
+if (mac && (!/^\/private\/tmp\/rcc-[\w-]+\/home$/.test(home) ||
+            process.env.T3CODE_HOME !== home + "/.t3")) throw Error("Missing isolated profile");
+const state = home + "/.t3/userdata";
+const managed = mac ? process.argv[5] : "/managed";
 fs.mkdirSync(state, { recursive: true });
 const settings = state + "/desktop-settings.json";
-fs.writeFileSync(settings, JSON.stringify({ customFrontend: { directory: "/managed" } }));
+fs.writeFileSync(settings, JSON.stringify({ customFrontend: { directory: managed } }));
 async function run(){
-  const child = require('node:child_process').spawn('/desktop/t3code',[
-    '--remote-debugging-port=0','--no-sandbox','--disable-gpu','--ozone-platform=x11'
-  ],{env:{...process.env,T3CODE_HOME:"/home/build/.t3",APPIMAGE:"/desktop/T3.AppImage"},
+  const exe = mac ? process.argv[4] + '/Contents/MacOS/T3 Code (Beta)' : '/desktop/t3code';
+  const child = require('node:child_process').spawn(exe,[
+    '--remote-debugging-port=0','--no-sandbox','--disable-gpu',
+    ...(mac ? ['--use-mock-keychain', '--disable-background-networking',
+               '--user-data-dir=' + home + '/Library/Application Support/t3code-v2'] : ['--ozone-platform=x11'])
+  ],{cwd:home,env:mac ? process.env : {...process.env,T3CODE_HOME:"/home/build/.t3",APPIMAGE:"/desktop/T3.AppImage"},
      stdio:['ignore','ignore','pipe']});
   let browser;
   try {
     const address = await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(new Error("Packaged shell did not open")),15000);
+      child.once('exit',(code,signal)=>{
+        clearTimeout(timer);
+        reject(new Error('Test desktop exited: '+(signal??code)));
+      });
       child.stderr.on('data',chunk=>{
+        if (String(chunk).includes("FATAL:")) console.error(String(chunk).split('FATAL:')[1].slice(0,135));
         const m=/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[a-f0-9-]+)/.exec(String(chunk));
         if(m){ clearTimeout(timer); resolve(m[1]); }
       });
@@ -44,19 +57,42 @@ async function run(){
       }));
       assert.equal("v"+data.version,tag);
       console.log("Boot check",data); assert(data.custom&&data.assets>=3&&data.shell&&data.css);
-      const descriptor=JSON.parse(fs.readFileSync("/managed/versions/"+tag+".json","utf8"));
+      const descriptor=JSON.parse(fs.readFileSync(managed+"/versions/"+tag+".json","utf8"));
       assert.equal(data.build,descriptor[scenario==="rollback"?"previous":"current"].id);
       await win.reload();
       await win.waitForFunction(tag=>document.documentElement.dataset.roamVersion===tag,tag,{timeout:30000});
+      if (mac && scenario === "normal") await require("../checks/settings.cjs")(win);
       console.log("Matched",data.version,"with",data.assets,"loaded assets");
     }
     console.log("PASS packaged",tag,scenario);
   } catch (e) {
+    if (mac) {
+      for (const w of browser?.contexts()[0].pages() ?? []) {
+        console.error("Test window state", await w.evaluate(() => ({
+          protocol: location.protocol,
+          bridge: !!window.desktopBridge,
+          custom: window.desktopBridge?.isCustomFrontend(),
+          recovery: !!document.querySelector("main [role=alert]"),
+          booting: !!document.querySelector("#boot-shell"),
+          loaded: !!document.documentElement.dataset.roamBuild,
+        })).catch(() => null));
+      }
+      throw new Error("Isolated desktop check failed: " + e.name + " " + e.message.split("\n")[0].replace(/fill.*$/, "input"));
+    }
     for(const w of browser?.contexts()[0].pages()??[]){
       console.error(await w.evaluate(()=>[location.pathname,document.title,
         document.body?.innerText.slice(0,240),document.querySelector("#root")?.firstElementChild?.outerHTML.slice(0,155)]).catch(()=>null));
     }
     throw e;
-  } finally {child.kill("SIGKILL"); await browser?.close().catch(()=>{})}
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      child.kill(mac ? "SIGTERM" : "SIGKILL");
+      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+      await exited;
+      clearTimeout(timer);
+    }
+    await browser?.close().catch(()=>{});
+  }
 }
 run().catch(err=>{console.error(err);process.exitCode=1});

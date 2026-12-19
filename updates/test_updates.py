@@ -59,7 +59,7 @@ class Queue(unittest.TestCase):
             patch.object(n, "LEDGER", Path(tmp) / "ledger.json"),
             patch.object(n, "resolve", return_value=job["upstream"]),
             patch.object(n.build, "build"),
-            patch.object(n, "appimage"),
+            patch.object(n, "desktop_shell"),
             patch.object(n, "notify") as notice,
             patch.object(n, "finish", return_value={"status": "ready"}),
         ):
@@ -160,8 +160,8 @@ class Changes(unittest.TestCase):
             if path.is_file()
         }
         sources = {str(path.relative_to(s.ROOT)) for path in s.OVERLAY.values()}
-        self.assertEqual(sources, files | {"helper/wire.ts"})
-        self.assertEqual(len(sources), 10)
+        self.assertEqual(sources, files | {"helper/wire.ts", "helper/access.ts"})
+        self.assertEqual(len(sources), 11)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
             s.git(work, "init", "-q")
@@ -200,6 +200,7 @@ class Changes(unittest.TestCase):
         with patch.object(build, "digest", side_effect=altered):
             self.assertNotEqual(original, fingerprint(s.BASE))
 
+    @patch("sys.platform", "linux")
     def test_reject_stable_desktop(self):
         with (
             patch(
@@ -261,7 +262,7 @@ class Publication(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.work = self.root / "work"
         self.folder = self.root / "prepared"
         self.dist = self.work / "apps/web/dist"

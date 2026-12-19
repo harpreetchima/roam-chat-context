@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run Roam Chat Context on Apple silicon with the signed **T3 Code (Beta) v0.1.16** stable app. The helper starts at login and stores graph keys in the macOS Keychain. [Mac setup and recovery](SETUP.md#macos-on-apple-silicon) covers the required app version and manual update checks. Other Mac builds are unsupported.
+
+### Changed
+
+- **New graphs are available to all current and future local projects by default** on macOS and Linux. To restrict a graph from the start, clear **All local projects by default** before saving it. Under [Project access](README.md#change-project-access), you can exclude individual projects or switch to an explicit list. Switching the default off clears local access until you select projects.
+- **Upgrading from 0.10.0 preserves existing graph permissions.** Save your drafts and run `./install.sh` from the updated checkout to upgrade the helper and frontend together. Enable the default separately for each existing graph you want to use across projects.
+
 ## [0.10.0] - 2026-12-19
 
 The first standalone release of Roam Chat Context brings notes from hosted Roam Research graphs into local T3 Code Nightly chats on Arch-family Linux (x86-64). Check the [tested nightlies](DESIGN.md#progress-and-decisions) and follow the [installation guide](README.md#install) to build a matching frontend.

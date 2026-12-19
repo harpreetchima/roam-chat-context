@@ -1,11 +1,11 @@
 import { connectorPort, secret, importSecret, open, seal, type Identity } from "./wire";
 import type { Session } from "./references";
+import type { ProjectAccess } from "./access";
 
-export interface GraphInfo {
+export interface GraphInfo extends ProjectAccess {
   id: string;
   name: string;
   checked: number;
-  scopes: string[];
 }
 export interface Catalog {
   revision: number;

@@ -13,13 +13,16 @@ import {
   type Target,
 } from "./references";
 import { available, manage, read, type Catalog } from "./transport";
+import { allowsProject } from "./access";
 
 export const scopeOf = (environment: string, project: string | null | undefined) =>
   JSON.stringify([environment, project]);
 const cache = "roam-chat-context.enabled.v2";
 const listeners = new Set<() => void>();
 const active = new Map<string, Session>();
-let initialized = false;
+type CachedCatalog = { revision: number; graphs: Omit<Catalog["graphs"][number], "checked">[] };
+let encoded: string | undefined;
+let catalog: CachedCatalog | undefined;
 export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -31,11 +34,23 @@ function publish() {
 }
 function restore() {
   currentChoice()?.finish();
-  initialized = true;
   active.clear();
+  catalog = undefined;
+  encoded = "";
   try {
-    for (const s of JSON.parse(localStorage.getItem(cache) ?? "[]") as Session[])
-      active.set(s.scope, s);
+    encoded = localStorage.getItem(cache) ?? "[]";
+    const stored = JSON.parse(encoded) as Session[] | CachedCatalog;
+    if (Array.isArray(stored)) {
+      // Earlier desktops cached only explicitly granted sessions.
+      for (const s of stored) active.set(s.scope, s);
+    } else if (
+      Array.isArray(stored.graphs) &&
+      stored.graphs.every(
+        (g) => Array.isArray(g.scopes) && (!g.allProjects || Array.isArray(g.allProjects.excluded)),
+      )
+    ) {
+      catalog = stored;
+    }
   } catch {
     /* Browser storage may be unavailable outside desktop. */
   }
@@ -49,27 +64,26 @@ if (typeof window !== "undefined")
   });
 export function sessionFor(scope: string) {
   if (!scope || !available()) return null;
-  if (!initialized) restore();
+  if (encoded === undefined) restore();
+  // Resolve lazily so future projects work without enumerating them in Settings.
+  if (catalog && !active.has(scope)) {
+    const graphs = catalog.graphs
+      .filter((graph) => allowsProject(graph, scope))
+      .map(({ id, name }) => ({ id, name }));
+    if (graphs.length) active.set(scope, { scope, revision: catalog.revision, graphs });
+  }
   return active.get(scope) ?? null;
 }
 export function applyCatalog(data: Catalog) {
   if (!available()) throw new Error("desktop");
-  const next = new Map<string, Session>();
-  for (const { id, name, scopes } of data.graphs.toSorted((a, b) => (a.name < b.name ? -1 : 1))) {
-    for (const scope of scopes) {
-      const s = next.get(scope) ?? { scope, revision: data.revision, graphs: [] };
-      s.graphs.push({ id, name });
-      next.set(scope, s);
-    }
-  }
-  const encoded = JSON.stringify([...next.values()]);
-  if (
-    initialized &&
-    localStorage.getItem(cache) === encoded &&
-    JSON.stringify([...active.values()]) === encoded
-  )
-    return;
-  localStorage.setItem(cache, encoded);
+  const next = JSON.stringify({
+    revision: data.revision,
+    graphs: data.graphs
+      .toSorted((a, b) => (a.name < b.name ? -1 : 1))
+      .map(({ id, name, scopes, allProjects }) => ({ id, name, scopes, allProjects })),
+  });
+  if (encoded === next && localStorage.getItem(cache) === next) return;
+  localStorage.setItem(cache, next);
   restore();
   publish();
 }
