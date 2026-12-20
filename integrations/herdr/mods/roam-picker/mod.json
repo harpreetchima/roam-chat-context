@@ -1,0 +1,18 @@
+{
+  "place": "none",
+  "title": "Roam picker",
+  "palette": [
+    {
+      "title": "Open Roam picker",
+      "command": "mod.open",
+      "args": { "name": "roam-picker" },
+      "words": "roam research page block copy quote"
+    }
+  ],
+  "overlay": {
+    "kind": "dialog",
+    "modal": true,
+    "width": 780,
+    "height": 0.78
+  }
+}

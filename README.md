@@ -109,6 +109,8 @@ Click a resolved reference in a reply to **Copy text**, **Copy reference** or **
 
 ## Use a picker outside T3
 
+Install the [Tern plugin](integrations/tern/README.md) or [Herdr mod](integrations/herdr/README.md) to search by page or block from a Git checkout. Both use the Git root as the project directory. Choose a result to copy its text and source, then paste it into a draft yourself.
+
 After connecting a graph in T3, put the [picker command](helper/roam-picker.ts) on the PATH used by your desktop app. It runs with Node.js 24 or newer from the same installed checkout. On macOS this checkout includes the Keychain bridge built by the installer.
 
 ```sh
