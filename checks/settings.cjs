@@ -20,13 +20,46 @@ module.exports = async function checkSettings(page) {
     page.setDefaultTimeout(12000);
     await page.evaluate(port => {
       const send = window.fetch.bind(window);
+      window.__roamPairingResponses = 0;
       window.fetch = (url, init) => send(
         typeof url === "string" && url.startsWith("http://127.0.0.1:39548/v2/")
           ? url.replace(":39548/", ":" + port + "/") : url, init);
+      const redirect = window.fetch;
+      window.fetch = async (url, init) => {
+        const response = await redirect(url, init);
+        if (typeof url === "string" && url.endsWith("/v2/rpc"))
+          window.__roamPairingResponses++;
+        return response;
+      };
       location.hash = "/settings/roam";
     }, server.port);
     const button = name => page.getByRole("button", { name, exact: true });
-    await page.getByLabel("One-time pairing code").fill(code);
+    const input = page.getByLabel("One-time pairing code");
+    const alert = page.getByRole("alert");
+    const pairingError = async (responses) => {
+      if (responses !== undefined)
+        await page.waitForFunction(expected => window.__roamPairingResponses > expected, responses);
+      await page.waitForFunction(() =>
+        document.querySelector('[role="alert"]')?.textContent?.includes(
+          "Pairing code is invalid or expired",
+        ),
+      );
+      const recovery = await alert.textContent();
+      assert.match(recovery, /\.\/roam\.sh connect/);
+      assert.equal(await input.inputValue(), "");
+    };
+    await input.fill("example");
+    await button("Connect Roam").click();
+    await pairingError();
+
+    const stale = code;
+    await server.issue();
+    const responses = await page.evaluate(() => window.__roamPairingResponses);
+    await input.fill(stale);
+    await button("Connect Roam").click();
+    await pairingError(responses);
+
+    await input.fill(code);
     await button("Connect Roam").click();
     await button("Add graph").click();
     const all = page.getByRole("checkbox", { name: "All local projects by default" });
