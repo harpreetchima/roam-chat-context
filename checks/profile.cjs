@@ -89,7 +89,17 @@ async function probe({ port, phase, code }) {
     return real(url.replace(":39548/", ":" + port + "/"), init);
   };
   const scope = JSON.stringify(["env", "project"]);
-  if (phase === "enroll") await connector.authorize(code);
+  if (phase === "enroll") {
+    const beforeInvalid = requests;
+    try {
+      await connector.authorize("example");
+      throw new Error("Malformed pairing unexpectedly succeeded");
+    } catch (err) {
+      if (!(err instanceof Error) || err.message !== "pairing") throw err;
+    }
+    if (requests !== beforeInvalid) throw new Error("Malformed pairing contacted helper");
+    await connector.authorize(code);
+  }
   let state = await connector.manage({ action: "list" });
   if (!state.graphs.length)
     state = await connector.manage({

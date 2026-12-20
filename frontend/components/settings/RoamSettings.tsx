@@ -48,6 +48,8 @@ export function RoamSettings() {
       case "identity":
       case "authorize":
         return gt`Authorize this desktop with a one-time code.`;
+      case "pairing":
+        return gt`Pairing code is invalid or expired. Run ./roam.sh connect from the connector checkout, then enter a new code within ten minutes.`;
       case "stale":
         return gt`Connections changed. Reconnect and try again.`;
       case "locked":

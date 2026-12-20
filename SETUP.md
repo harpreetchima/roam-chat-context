@@ -59,6 +59,8 @@ The helper should be enabled and active. Verification checks the matching build 
 
 If Settings is missing, check the running app’s version against the CLI and confirm the managed folder is selected. If the keyring is locked, unlock it, run `./roam.sh restart` and click **Reconnect**. Use `./roam.sh connect` only for a new or forgotten profile. **Replace key** tests a replacement before switching. **Project access** applies independently to each graph. If several graphs match a reference, select the source explicitly.
 
+If a one-time code is invalid or expired, run `./roam.sh connect` from the connector checkout and enter the new code within ten minutes. Each new code replaces the previous one. Enter the Roam API key in **Add graph** after pairing. If the helper is unavailable, check `./roam.sh status` before requesting another code.
+
 ## Control updates
 
 The following scheduling commands apply to Linux. The installer enables verified build selection. The optional user timer checks for releases and builds compatible frontends. It never replaces the installed T3 application, edits this repository, updates its own code or schedules a desktop restart. Switching frontends can reload the window. Save drafts before changing the selection.

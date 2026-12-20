@@ -41,7 +41,7 @@ async function profile(next?: Identity | null): Promise<Identity | undefined> {
   });
 }
 
-async function post(route: string, body: string, signal: AbortSignal) {
+async function post(route: string, body: string, signal: AbortSignal, unauthorized = "identity") {
   const response = await fetch("http://127.0.0.1:" + connectorPort + "/v2/" + route, {
     method: "POST",
     cache: "no-store",
@@ -52,7 +52,7 @@ async function post(route: string, body: string, signal: AbortSignal) {
     body,
     signal,
   });
-  if (!response.ok) throw new Error(response.status === 401 ? "identity" : "unavailable");
+  if (!response.ok) throw new Error(response.status === 401 ? unauthorized : "unavailable");
   return response.text();
 }
 
@@ -64,7 +64,8 @@ async function rpc(identity: Identity, data: object, cancel?: AbortSignal) {
   if (!/^[a-f0-9-]{36}$/.test(boot)) throw new Error("identity");
   const id = secret();
   const message = await seal(identity, "request/" + boot, data, id);
-  const response = await post("rpc", message, signal);
+  const unauthorized = identity.id === "enroll" ? "pairing" : "identity";
+  const response = await post("rpc", message, signal, unauthorized);
   const { data: reply } = await open(identity, "response/" + id, response);
   if (typeof reply.error === "string") throw new Error(reply.error);
   return reply.result as Record<string, unknown>;
@@ -75,10 +76,16 @@ async function device() {
   return stored;
 }
 export async function authorize(code: string) {
-  const data = await rpc(
-    { id: "enroll", key: await importSecret(code.trim()) },
-    { action: "enroll" },
-  );
+  let key: CryptoKey;
+  try {
+    key = await importSecret(code.trim());
+  } catch (err) {
+    if (err instanceof Error && err.message === "Invalid device key") {
+      throw new Error("pairing", { cause: err });
+    }
+    throw err;
+  }
+  const data = await rpc({ id: "enroll", key }, { action: "enroll" });
   await profile({ id: String(data.id), key: await importSecret(String(data.secret)) });
 }
 export async function forget() {

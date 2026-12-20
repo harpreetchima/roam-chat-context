@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+from pairing_i18n import append_pairing_translation
+
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/pingdotgg/t3code.git"
 STABLE = "v0.1.16"
@@ -365,6 +367,14 @@ def apply(work, tag, baseline=None):
             ) from error
     overlay(work)
     validate(work, base)
+    for f in sorted(path for path in allowed if path.startswith(I18N)):
+        dest = work / f
+        if dest.resolve() != dest:
+            raise Review("Redirected catalog path")
+        try:
+            dest.write_text(append_pairing_translation(dest.read_text(), Path(f).stem))
+        except ValueError as error:
+            raise Review(str(error)) from error
     return allowed.union(OVERLAY)
 
 
