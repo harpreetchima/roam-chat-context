@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { T, useGT } from "gt-react";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -39,16 +40,10 @@ export function roamNavigationKey(event: KeyboardEvent) {
   ) {
     return null;
   }
-  switch (event.key.toLowerCase()) {
-    case "n":
-    case "j":
-      return "ArrowDown";
-    case "p":
-    case "k":
-      return "ArrowUp";
-    default:
-      return null;
-  }
+  const keys = resolveEventKeys(event);
+  if (keys.has("n") || keys.has("j")) return "ArrowDown";
+  if (keys.has("p") || keys.has("k")) return "ArrowUp";
+  return null;
 }
 
 const itemId = (hit: RoamHit) => "roam:" + hit.kind + ":" + hit.graph + ":" + hit.uid;
