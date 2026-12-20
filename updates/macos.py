@@ -1,4 +1,4 @@
-"""Identity checks for the one reviewed stable macOS release."""
+"""Identity checks for reviewed stable macOS releases."""
 
 import platform
 import plistlib
@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from source import COMMITS, STABLE, Quarantine, Review, digest
+from source import COMMITS, STABLE, STABLE_17, Quarantine, Review, digest
 
 APP = Path("/Applications/T3 Code (Beta).app")
 REQUIREMENT = (
@@ -17,15 +17,31 @@ REQUIREMENT = (
 ASAR = "b3633a09e93a6f227742043f82c797e49b1db2da704ef13492426ecf41ec80b2"
 
 
-def desktop(tag=STABLE, sha=COMMITS[STABLE]):
-    if platform.machine() != "arm64" or tag != STABLE or sha != COMMITS[STABLE]:
-        raise Review(f"macOS requires Apple silicon and the reviewed {STABLE} desktop")
-    if APP.resolve() != APP or not APP.is_dir():
-        raise Review(f"Expected the official desktop at {APP}")
+ARCHIVES = {
+    STABLE: ASAR,
+    STABLE_17: "280cb2c7a63eebd83b0441c6270e982696ed578c82851b4ad4588f647a968dec",
+}
+
+
+def bundle_info():
+    if platform.machine() != "arm64" or APP.resolve() != APP or not APP.is_dir():
+        raise Review(f"Expected the official Apple silicon desktop at {APP}")
+    return plistlib.loads((APP / "Contents/Info.plist").read_bytes())
+
+
+def installed_tag():
+    tag = "v" + bundle_info()["CFBundleShortVersionString"]
+    desktop(tag)
+    return tag
+
+
+def desktop(tag, sha=None):
+    if tag not in ARCHIVES or (sha is not None and sha != COMMITS[tag]):
+        raise Review("Unsupported T3 desktop. Expected " + " or ".join(ARCHIVES))
     bundle = APP / "Contents"
-    info = plistlib.loads((bundle / "Info.plist").read_bytes())
+    info = bundle_info()
     if "v" + info["CFBundleShortVersionString"] != tag:
-        raise Review(f"Unsupported T3 desktop. This macOS port is pinned to {STABLE}.")
+        raise Review("Installed T3 version differs from requested version")
     for args in (
         ["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R=" + REQUIREMENT],
         ["/usr/sbin/spctl", "--assess", "--type", "execute"],
@@ -35,7 +51,7 @@ def desktop(tag=STABLE, sha=COMMITS[STABLE]):
         ).returncode:
             raise Quarantine("Desktop signature or Gatekeeper assessment failed")
     archive = bundle / "Resources/app.asar"
-    if digest(archive) != ASAR:
+    if digest(archive) != ARCHIVES[tag]:
         raise Quarantine("Desktop archive differs from the reviewed release")
     exe = bundle / "MacOS" / info["CFBundleExecutable"]
     # Finder installations need not have ~/.t3/bin on PATH. Invoke exactly the CLI

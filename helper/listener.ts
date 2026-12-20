@@ -1,3 +1,4 @@
+import { createApproval, type Approve } from "./approval.ts";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
@@ -16,6 +17,7 @@ export async function listenV2(
   options: {
     port: number;
     development?: boolean;
+    approve?: Approve;
     ttl?: number;
     onCode?: (value: string | null) => void;
   },
@@ -26,20 +28,27 @@ export async function listenV2(
   let device: Identity | null = profile
     ? { id: profile.id, key: await importSecret(profile.secret) }
     : null;
+  const approval = options.approve ? await createApproval(dir, boot, options.approve) : undefined;
+  let generation = 0;
   let pairing: Identity | null = null;
   let expired = 0;
   let timeout: NodeJS.Timeout | undefined;
   const used = new Map<string, number>();
   const sessions = new Map<string, Ticket>();
   function clear() {
+    generation++;
+    approval?.cancel();
     clearTimeout(timeout);
     pairing = null;
     options.onCode?.(null);
   }
   async function issue() {
     clear();
+    const attempt = generation;
     const code = secret();
-    pairing = { id: "enroll", key: await importSecret(code) };
+    const key = await importSecret(code);
+    if (attempt !== generation) return;
+    pairing = { id: "enroll", key };
     expired = Date.now() + 600000;
     options.onCode?.(code);
     timeout = setTimeout(clear, 600000);
@@ -47,13 +56,30 @@ export async function listenV2(
   }
   let writing = false;
   async function run(identity: Identity, body: Record<string, unknown>, signal: AbortSignal) {
-    if (identity === pairing && body.action === "enroll" && Date.now() < expired) {
-      if (writing) throw new Failure(409, "stale");
+    const candidate = approval?.candidate;
+    if (
+      candidate &&
+      candidate.identity === identity &&
+      body.action === "confirm" &&
+      !device &&
+      !pairing
+    ) {
+      signal.throwIfAborted();
+      atomic(path, candidate.info);
       clear();
+      device = identity;
+      return {};
+    }
+    if (identity.id === "enroll" && body.action === "enroll") {
+      if (identity !== pairing || Date.now() >= expired) throw new Failure(401, "identity");
+      if (writing) throw new Failure(409, "stale");
       const info = { id: randomUUID(), secret: secret() };
       const key = await importSecret(info.secret);
+      signal.throwIfAborted();
+      if (identity !== pairing || Date.now() >= expired) throw new Failure(401, "identity");
       if (writing) throw new Failure(409, "stale");
       atomic(path, info);
+      clear();
       sessions.clear();
       device = { id: info.id, key };
       return info;
@@ -130,7 +156,8 @@ export async function listenV2(
       if (req.method !== "POST" || req.headers["content-type"] !== "application/jose")
         return reply(405);
       if (req.url === "/v2/hello") return reply(200, boot);
-      if (req.url !== "/v2/rpc") return reply(404);
+      const connecting = req.url === "/v2/approve" && approval;
+      if (!connecting && req.url !== "/v2/rpc") return reply(404);
       try {
         const parts: Buffer[] = [];
         let size = 0;
@@ -140,10 +167,23 @@ export async function listenV2(
           parts.push(part);
         }
         const request = Buffer.concat(parts).toString();
+        if (connecting) {
+          const close = new AbortController();
+          res.on("close", () => close.abort());
+          const result = await connecting.request(request, close.signal, () => !device && !pairing);
+          return result ? reply(200, result) : reply(409);
+        }
         const { kid } = decodeProtectedHeader(request);
         if (!kid) return reply(401);
+        const candidate = approval?.candidate?.identity;
         const identity =
-          kid === "enroll" ? pairing : kid === device?.id ? device : sessions.get(kid);
+          kid === "enroll"
+            ? pairing
+            : kid === device?.id
+              ? device
+              : kid === candidate?.id
+                ? candidate
+                : sessions.get(kid);
         if (!identity) return reply(401);
         const { id, data, expires } = await open(identity, "request/" + boot, request);
         for (const [nonce, exp] of used) if (exp <= Date.now() / 1000) used.delete(nonce);
@@ -173,7 +213,14 @@ export async function listenV2(
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
       port = (server.address() as { port: number }).port;
-      resolve();
+      // A second helper that cannot bind must not replace the active public key.
+      try {
+        approval?.publish();
+        resolve();
+      } catch (error) {
+        server.close();
+        reject(error);
+      }
     });
   });
   return {

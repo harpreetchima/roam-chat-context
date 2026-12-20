@@ -78,7 +78,7 @@ index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..884f87d9054f0174d65a45a1c0ee3b3c
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..238c2c0d0b42af5612237232bb9085b92f90d098 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbeccdf66852 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
 @@ -9,6 +9,13 @@ import * as Stream from "effect/Stream";
@@ -274,7 +274,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..238c2c0d0b42af5612237232bb9085b9
 +  };
 +  await activate("Add graph");
 +  await page.getByLabelText("Graph name").fill("Other");
-+  const key = page.getByLabelText("API key", { exact: true });
++  const key = page.getByLabelText("API token", { exact: true });
 +  await expect.element(key).toHaveAttribute("type", "password");
 +  await key.fill("invalid");
 +  await activate("Test connection");
@@ -1293,10 +1293,10 @@ index 946a14eccb04bdf9d3e7c3842137c407fdb2f9d9..d210a9542eafb6eb591d4aa52bd238b3
  export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
  
 diff --git c/apps/web/src/i18n/translations/de.json w/apps/web/src/i18n/translations/de.json
-index 252d558cc470ac75105683a62620a73e1d216ad6..e2c63a2b4d4fe4319d338c8c3340ca477f1e293d 100644
+index 252d558cc470ac75105683a62620a73e1d216ad6..193c5739b8b20f15211218b0565169260535a3b1 100644
 --- c/apps/web/src/i18n/translations/de.json
 +++ w/apps/web/src/i18n/translations/de.json
-@@ -23511,5 +23511,52 @@
+@@ -23511,5 +23511,75 @@
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
@@ -1320,7 +1320,6 @@ index 252d558cc470ac75105683a62620a73e1d216ad6..e2c63a2b4d4fe4319d338c8c3340ca47
 +  "41b9b385d3cdee79": "Roam-Quelle auswählen",
 +  "298ff7a5cf4e2568": "Nicht verfügbar",
 +  "35e6a88e0fa5477d": "Keine Ergebnisse in Roam.",
-+  "1a1c3e869d6a3d8b": "Diesen Computer mit einem Einmalcode autorisieren.",
 +  "1942f482a587bad0": "Verbindungen geändert. Erneut verbinden und noch einmal versuchen.",
 +  "13ed346455c0865b": "Schlüsselbund entsperren oder gespeicherten Schlüssel prüfen.",
 +  "400c5a1306eaadd5": "Anfragelimit erreicht. Später erneut versuchen.",
@@ -1348,13 +1347,37 @@ index 252d558cc470ac75105683a62620a73e1d216ad6..e2c63a2b4d4fe4319d338c8c3340ca47
 +  "c404674ac931b4cd": "Verbinde…",
 +  "2a55fa32c3095a2a": "Graphname",
 +  "c7db973da64b6215": "Keine Projekte ausgewählt",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Erneut versuchen oder das gekoppelte Profil mit einem Kopplungscode ersetzen.",
++  "f1923a55bcc9f460": "Einmalcode eingeben. Graph-Token gehören in „Graph hinzufügen“.",
++  "c677367445992b5d": "Code ungültig oder abgelaufen. ./roam.sh connect erneut ausführen.",
++  "4a886efc6443b1bd": "Verbindung abgebrochen.",
++  "ef79f211cdaeb30b": "Profil konnte nicht gespeichert werden. Lokalen Speicher prüfen.",
++  "b589c17b3934e45c": "Nach Updates für Roam Desktop und den Konnektor suchen.",
++  "ce96594ab4c649e3": "Roam Desktop auf diesem Computer öffnen und den Graphen entsperren.",
++  "9f666bd1f19164ca": "Port in ~/.roam-local-api.json prüfen.",
++  "38ea333dbad99732": "Graphnamen prüfen und auf diesem Computer ein Desktop-Token erstellen.",
++  "cb329e3cab6fcba8": "Die Suche erfordert Lesezugriff. Reine Anfüge-Token reichen nicht aus.",
++  "b6320ee50cdedc13": "Vollständiges Graph-Token eingeben. Kopplungscodes verbinden dieses Gerät.",
++  "2bcd89aa60e9288b": "Im Konnektorordner ./roam.sh connect ausführen. Der Code gilt zehn Minuten und ersetzt das bisherige Profil.",
++  "37df8413b7ba695f": "Hilfsdienst mit ./roam.sh status prüfen und erneut verbinden.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Verbindung zum Erkennen testen",
++  "590a85db88b4f958": "Nur zulassen, wenn der Fingerabdruck im Systemdialog übereinstimmt.",
++  "0c86f5c8f6fdd23e": "Dieses Gerät verbinden",
++  "210ec0582cb8ed13": "Dieses Profil zum Verwalten von Verbindungen und Durchsuchen erlaubter Graphen autorisieren.",
++  "8532a77f17e9da55": "Roam Cloud · Suchanfragen gehen an die Roam-Server. Roam kann geschlossen bleiben.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Suchanfragen für diesen Graphen bleiben auf diesem Computer. Graph geöffnet und entsperrt lassen.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Dieses Gerät verbinden",
++  "c4018a2d94ce5905": "API-Token",
++  "cab0190cdb1719fb": "Alle aktivierten Graphen erhalten die Suchbegriffe. T3 speichert Zitate aus vorgemerkten und gesendeten Nachrichten."
  }
 diff --git c/apps/web/src/i18n/translations/en.json w/apps/web/src/i18n/translations/en.json
-index f5f51536d8adc5145d0570154d1c7336c37be2cc..ed499a11f38c88c4ffda5e1e9911e0af4330be63 100644
+index f5f51536d8adc5145d0570154d1c7336c37be2cc..883a25075be63a3e54d85016770fe9a23aae3da0 100644
 --- c/apps/web/src/i18n/translations/en.json
 +++ w/apps/web/src/i18n/translations/en.json
-@@ -23140,5 +23140,52 @@
+@@ -23140,5 +23140,75 @@
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
@@ -1378,7 +1401,6 @@ index f5f51536d8adc5145d0570154d1c7336c37be2cc..ed499a11f38c88c4ffda5e1e9911e0af
 +  "41b9b385d3cdee79": "Choose a Roam source",
 +  "298ff7a5cf4e2568": "Unavailable",
 +  "35e6a88e0fa5477d": "No Roam results.",
-+  "1a1c3e869d6a3d8b": "Authorize this desktop with a one-time code.",
 +  "1942f482a587bad0": "Connections changed. Reconnect and try again.",
 +  "13ed346455c0865b": "Unlock the keyring or check the saved key.",
 +  "400c5a1306eaadd5": "Rate limited. Try again later.",
@@ -1406,13 +1428,37 @@ index f5f51536d8adc5145d0570154d1c7336c37be2cc..ed499a11f38c88c4ffda5e1e9911e0af
 +  "c404674ac931b4cd": "Connecting…",
 +  "2a55fa32c3095a2a": "Graph name",
 +  "c7db973da64b6215": "No projects selected",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Try again or use a pairing code to replace a paired profile.",
++  "f1923a55bcc9f460": "Enter the one-time code. Graph tokens go in Add graph.",
++  "c677367445992b5d": "Invalid or expired code. Run ./roam.sh connect again.",
++  "4a886efc6443b1bd": "Connection canceled.",
++  "ef79f211cdaeb30b": "Unable to save this profile. Check desktop storage.",
++  "b589c17b3934e45c": "Check for updates to Roam Desktop and the connector.",
++  "ce96594ab4c649e3": "Open Roam Desktop and unlock the graph on this computer.",
++  "9f666bd1f19164ca": "Check the port in ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Check the graph name and create a Desktop token on this computer.",
++  "cb329e3cab6fcba8": "Search requires read access. Append-only tokens cannot search.",
++  "b6320ee50cdedc13": "Enter a complete graph token. Pairing codes are for connecting this device.",
++  "2bcd89aa60e9288b": "Run ./roam.sh connect in the connector folder. Use the code within ten minutes. This replaces the previous profile.",
++  "37df8413b7ba695f": "Check the helper with ./roam.sh status, then reconnect.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Test connection to identify",
++  "590a85db88b4f958": "Allow only if the system dialog shows the same fingerprint.",
++  "0c86f5c8f6fdd23e": "Connect this device",
++  "210ec0582cb8ed13": "Approve this profile to manage connections and search permitted graphs.",
++  "8532a77f17e9da55": "Roam Cloud · Searches go to Roam’s servers. Roam can stay closed.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Searches stay on this computer for this graph. Keep it open and unlocked.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Connect this device",
++  "c4018a2d94ce5905": "API token",
++  "cab0190cdb1719fb": "All enabled graphs receive search terms. T3 retains queued and sent citations."
  }
 diff --git c/apps/web/src/i18n/translations/es.json w/apps/web/src/i18n/translations/es.json
-index 2711151b514eab663632984707343cc399da88ef..a44fc17dfb92ec1fca987c63d7a124ef0ec7cb3c 100644
+index 2711151b514eab663632984707343cc399da88ef..7233318af6ccf7fa5e2234685fbdb486b5fd7197 100644
 --- c/apps/web/src/i18n/translations/es.json
 +++ w/apps/web/src/i18n/translations/es.json
-@@ -23440,5 +23440,52 @@
+@@ -23440,5 +23440,75 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
@@ -1436,7 +1482,6 @@ index 2711151b514eab663632984707343cc399da88ef..a44fc17dfb92ec1fca987c63d7a124ef
 +  "41b9b385d3cdee79": "Elige una fuente de Roam",
 +  "298ff7a5cf4e2568": "No disponible",
 +  "35e6a88e0fa5477d": "Sin resultados en Roam.",
-+  "1a1c3e869d6a3d8b": "Autoriza este equipo con un código de un solo uso.",
 +  "1942f482a587bad0": "Las conexiones cambiaron. Vuelve a conectarte e inténtalo de nuevo.",
 +  "13ed346455c0865b": "Desbloquea el llavero o comprueba la clave guardada.",
 +  "400c5a1306eaadd5": "Límite de solicitudes alcanzado. Inténtalo más tarde.",
@@ -1464,13 +1509,37 @@ index 2711151b514eab663632984707343cc399da88ef..a44fc17dfb92ec1fca987c63d7a124ef
 +  "c404674ac931b4cd": "Conectando…",
 +  "2a55fa32c3095a2a": "Nombre del grafo",
 +  "c7db973da64b6215": "No hay proyectos seleccionados",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Vuelve a intentarlo o usa un código de vinculación para sustituir el perfil vinculado.",
++  "f1923a55bcc9f460": "Introduce el código de un solo uso. Los tokens se introducen en Añadir grafo.",
++  "c677367445992b5d": "Código no válido o caducado. Vuelve a ejecutar ./roam.sh connect.",
++  "4a886efc6443b1bd": "Conexión cancelada.",
++  "ef79f211cdaeb30b": "No se pudo guardar el perfil. Comprueba el almacenamiento local.",
++  "b589c17b3934e45c": "Busca actualizaciones de Roam Desktop y del conector.",
++  "ce96594ab4c649e3": "Abre Roam Desktop y desbloquea el grafo en este equipo.",
++  "9f666bd1f19164ca": "Comprueba el puerto en ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Comprueba el nombre del grafo y crea un token de Desktop en este equipo.",
++  "cb329e3cab6fcba8": "La búsqueda requiere acceso de lectura. Los tokens de solo anexado no permiten buscar.",
++  "b6320ee50cdedc13": "Introduce el token completo del grafo. Los códigos de vinculación sirven para conectar este dispositivo.",
++  "2bcd89aa60e9288b": "Ejecuta ./roam.sh connect en la carpeta del conector. Usa el código en diez minutos. Sustituirá al perfil anterior.",
++  "37df8413b7ba695f": "Comprueba el servicio con ./roam.sh status y vuelve a conectarte.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Probar conexión para identificarla",
++  "590a85db88b4f958": "Acepta solo si el diálogo del sistema muestra la misma huella.",
++  "0c86f5c8f6fdd23e": "Conectar este dispositivo",
++  "210ec0582cb8ed13": "Autoriza a este perfil a gestionar conexiones y buscar en los grafos permitidos.",
++  "8532a77f17e9da55": "Roam Cloud · Las búsquedas se envían a los servidores de Roam. Roam puede estar cerrado.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Las búsquedas de este grafo se quedan en este equipo. Mantenlo abierto y desbloqueado.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Conectar este dispositivo",
++  "c4018a2d94ce5905": "Token de API",
++  "cab0190cdb1719fb": "Todos los grafos habilitados reciben los términos de búsqueda. T3 conserva las citas en cola y enviadas."
  }
 diff --git c/apps/web/src/i18n/translations/fr.json w/apps/web/src/i18n/translations/fr.json
-index f571288b06ede5f51def7fa3c031e244dd585716..4e92b5389f44cd70b87e000e5d22b5222219b247 100644
+index f571288b06ede5f51def7fa3c031e244dd585716..5c05bed83e93173326cecc19cfbd24a9ee0d73ab 100644
 --- c/apps/web/src/i18n/translations/fr.json
 +++ w/apps/web/src/i18n/translations/fr.json
-@@ -23548,5 +23548,52 @@
+@@ -23548,5 +23548,75 @@
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
    "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
@@ -1494,7 +1563,6 @@ index f571288b06ede5f51def7fa3c031e244dd585716..4e92b5389f44cd70b87e000e5d22b522
 +  "41b9b385d3cdee79": "Choisir une source Roam",
 +  "298ff7a5cf4e2568": "Indisponible",
 +  "35e6a88e0fa5477d": "Aucun résultat dans Roam.",
-+  "1a1c3e869d6a3d8b": "Autorisez cet ordinateur avec un code à usage unique.",
 +  "1942f482a587bad0": "Les connexions ont changé. Reconnectez-vous et réessayez.",
 +  "13ed346455c0865b": "Déverrouillez le trousseau ou vérifiez la clé enregistrée.",
 +  "400c5a1306eaadd5": "Limite de requêtes atteinte. Réessayez plus tard.",
@@ -1522,13 +1590,37 @@ index f571288b06ede5f51def7fa3c031e244dd585716..4e92b5389f44cd70b87e000e5d22b522
 +  "c404674ac931b4cd": "Connexion…",
 +  "2a55fa32c3095a2a": "Nom du graphe",
 +  "c7db973da64b6215": "Aucun projet sélectionné",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Réessayez ou utilisez un code d’association pour remplacer le profil associé.",
++  "f1923a55bcc9f460": "Saisissez le code à usage unique. Les jetons se saisissent dans Ajouter un graphe.",
++  "c677367445992b5d": "Code incorrect ou expiré. Relancez ./roam.sh connect.",
++  "4a886efc6443b1bd": "Connexion annulée.",
++  "ef79f211cdaeb30b": "Impossible d’enregistrer ce profil. Vérifiez le stockage local.",
++  "b589c17b3934e45c": "Vérifiez les mises à jour de Roam Desktop et du connecteur.",
++  "ce96594ab4c649e3": "Ouvrez Roam Desktop et déverrouillez le graphe sur cet ordinateur.",
++  "9f666bd1f19164ca": "Vérifiez le port dans ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Vérifiez le nom du graphe et créez un jeton Desktop sur cet ordinateur.",
++  "cb329e3cab6fcba8": "La recherche requiert un accès en lecture. Les jetons limités à l’ajout ne le permettent pas.",
++  "b6320ee50cdedc13": "Saisissez le jeton complet du graphe. Les codes d’association servent à connecter cet appareil.",
++  "2bcd89aa60e9288b": "Lancez ./roam.sh connect dans le dossier du connecteur. Utilisez le code sous dix minutes. Le profil précédent sera remplacé.",
++  "37df8413b7ba695f": "Vérifiez le service avec ./roam.sh status, puis reconnectez-vous.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Tester la connexion pour l’identifier",
++  "590a85db88b4f958": "Autorisez uniquement si la boîte de dialogue système affiche la même empreinte.",
++  "0c86f5c8f6fdd23e": "Connecter cet appareil",
++  "210ec0582cb8ed13": "Autorisez ce profil à gérer les connexions et à rechercher dans les graphes autorisés.",
++  "8532a77f17e9da55": "Roam Cloud · Les recherches sont envoyées aux serveurs de Roam. Roam peut rester fermé.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Les recherches dans ce graphe restent sur cet ordinateur. Gardez-le ouvert et déverrouillé.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Connecter cet appareil",
++  "c4018a2d94ce5905": "Jeton d’API",
++  "cab0190cdb1719fb": "Tous les graphes activés reçoivent les termes recherchés. T3 conserve les citations en attente et envoyées."
  }
 diff --git c/apps/web/src/i18n/translations/ja.json w/apps/web/src/i18n/translations/ja.json
-index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..59aa2f56abf002f05903d58c10524f223c9d50a2 100644
+index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..b4cd83147329daceaaa2a40815b413c16e88f02e 100644
 --- c/apps/web/src/i18n/translations/ja.json
 +++ w/apps/web/src/i18n/translations/ja.json
-@@ -22401,5 +22401,52 @@
+@@ -22401,5 +22401,75 @@
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
    "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
@@ -1552,7 +1644,6 @@ index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..59aa2f56abf002f05903d58c10524f22
 +  "41b9b385d3cdee79": "Roam の参照元を選択",
 +  "298ff7a5cf4e2568": "利用不可",
 +  "35e6a88e0fa5477d": "Roam に該当する項目はありません。",
-+  "1a1c3e869d6a3d8b": "ワンタイムコードでこのパソコンを認証してください。",
 +  "1942f482a587bad0": "接続が変更されました。再接続してお試しください。",
 +  "13ed346455c0865b": "キーリングのロックを解除するか、保存したキーを確認してください。",
 +  "400c5a1306eaadd5": "リクエストの上限に達しました。後でもう一度お試しください。",
@@ -1580,13 +1671,37 @@ index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..59aa2f56abf002f05903d58c10524f22
 +  "c404674ac931b4cd": "接続しています…",
 +  "2a55fa32c3095a2a": "グラフ名",
 +  "c7db973da64b6215": "プロジェクト未選択",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "再試行するか、ペアリングコードで登録済みのプロファイルを置き換えてください。",
++  "f1923a55bcc9f460": "ワンタイムコードを入力してください。トークンは「グラフを追加」で入力します。",
++  "c677367445992b5d": "コードが無効か期限切れです。もう一度 ./roam.sh connect を実行してください。",
++  "4a886efc6443b1bd": "接続をキャンセルしました。",
++  "ef79f211cdaeb30b": "プロファイルを保存できません。ローカルストレージを確認してください。",
++  "b589c17b3934e45c": "Roam Desktop とコネクターの更新を確認してください。",
++  "ce96594ab4c649e3": "このコンピューターで Roam Desktop を開き、グラフのロックを解除してください。",
++  "9f666bd1f19164ca": "~/.roam-local-api.json のポートを確認してください。",
++  "38ea333dbad99732": "グラフ名を確認し、このコンピューターで Desktop トークンを作成してください。",
++  "cb329e3cab6fcba8": "検索には読み取り権限が必要です。追記専用トークンでは検索できません。",
++  "b6320ee50cdedc13": "グラフトークンをすべて入力してください。ペアリングコードはデバイスの接続用です。",
++  "2bcd89aa60e9288b": "コネクターのフォルダーで ./roam.sh connect を実行し、10 分以内にコードを使用してください。以前のプロファイルは置き換えられます。",
++  "37df8413b7ba695f": "./roam.sh status でヘルパーを確認し、再接続してください。",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "接続をテストして種類を確認",
++  "590a85db88b4f958": "システムダイアログのフィンガープリントが一致する場合のみ許可してください。",
++  "0c86f5c8f6fdd23e": "このデバイスを接続",
++  "210ec0582cb8ed13": "このプロファイルに接続の管理と許可されたグラフの検索を許可します。",
++  "8532a77f17e9da55": "Roam Cloud · 検索語は Roam のサーバーに送信されます。Roam は閉じたままで構いません。",
++  "28f97a7c0daf7ee6": "Roam Desktop · このグラフの検索はこのコンピューター内で行われます。グラフを開いてロックを解除しておいてください。",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "このデバイスを接続",
++  "c4018a2d94ce5905": "API トークン",
++  "cab0190cdb1719fb": "有効な全グラフに検索語が送られます。T3 は送信待ちと送信済みの引用を保存します。"
  }
 diff --git c/apps/web/src/i18n/translations/ko.json w/apps/web/src/i18n/translations/ko.json
-index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..558d7c8752fa42cb9e9b5d268c2a2dd731dcfc82 100644
+index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..4c0b3cffe41b8f906e59c1f19d0e3a540719ccd1 100644
 --- c/apps/web/src/i18n/translations/ko.json
 +++ w/apps/web/src/i18n/translations/ko.json
-@@ -22233,5 +22233,52 @@
+@@ -22233,5 +22233,75 @@
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
    "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
@@ -1610,7 +1725,6 @@ index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..558d7c8752fa42cb9e9b5d268c2a2dd7
 +  "41b9b385d3cdee79": "Roam 출처 선택",
 +  "298ff7a5cf4e2568": "사용할 수 없음",
 +  "35e6a88e0fa5477d": "Roam 검색 결과가 없습니다.",
-+  "1a1c3e869d6a3d8b": "일회용 코드로 이 컴퓨터를 인증하세요.",
 +  "1942f482a587bad0": "연결이 변경되었습니다. 다시 연결하고 시도하세요.",
 +  "13ed346455c0865b": "키링을 잠금 해제하거나 저장된 키를 확인하세요.",
 +  "400c5a1306eaadd5": "요청 제한에 도달했습니다. 나중에 다시 시도하세요.",
@@ -1638,13 +1752,37 @@ index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..558d7c8752fa42cb9e9b5d268c2a2dd7
 +  "c404674ac931b4cd": "연결하는 중…",
 +  "2a55fa32c3095a2a": "그래프 이름",
 +  "c7db973da64b6215": "선택한 프로젝트 없음",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "다시 시도하거나 페어링 코드로 연결된 프로필을 교체하세요.",
++  "f1923a55bcc9f460": "일회용 코드를 입력하세요. 토큰은 그래프 추가에서 입력합니다.",
++  "c677367445992b5d": "코드가 잘못되었거나 만료되었습니다. ./roam.sh connect를 다시 실행하세요.",
++  "4a886efc6443b1bd": "연결이 취소되었습니다.",
++  "ef79f211cdaeb30b": "프로필을 저장할 수 없습니다. 로컬 저장소를 확인하세요.",
++  "b589c17b3934e45c": "Roam Desktop과 커넥터의 업데이트를 확인하세요.",
++  "ce96594ab4c649e3": "이 컴퓨터에서 Roam Desktop을 열고 그래프 잠금을 해제하세요.",
++  "9f666bd1f19164ca": "~/.roam-local-api.json에서 포트를 확인하세요.",
++  "38ea333dbad99732": "그래프 이름을 확인하고 이 컴퓨터에서 Desktop 토큰을 만드세요.",
++  "cb329e3cab6fcba8": "검색에는 읽기 권한이 필요합니다. 추가 전용 토큰으로는 검색할 수 없습니다.",
++  "b6320ee50cdedc13": "전체 그래프 토큰을 입력하세요. 페어링 코드는 기기 연결용입니다.",
++  "2bcd89aa60e9288b": "커넥터 폴더에서 ./roam.sh connect를 실행하세요. 10분 안에 코드를 사용하면 이전 프로필이 교체됩니다.",
++  "37df8413b7ba695f": "./roam.sh status로 도우미를 확인하고 다시 연결하세요.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "연결을 테스트하여 유형 확인",
++  "590a85db88b4f958": "시스템 대화 상자에 같은 지문이 표시될 때만 허용하세요.",
++  "0c86f5c8f6fdd23e": "이 기기 연결",
++  "210ec0582cb8ed13": "이 프로필이 연결을 관리하고 허용된 그래프를 검색하도록 승인하세요.",
++  "8532a77f17e9da55": "Roam Cloud · 검색어가 Roam 서버로 전송됩니다. Roam을 닫아도 됩니다.",
++  "28f97a7c0daf7ee6": "Roam Desktop · 이 그래프는 이 컴퓨터에서만 검색합니다. 그래프를 열고 잠금을 해제해 두세요.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "이 기기 연결",
++  "c4018a2d94ce5905": "API 토큰",
++  "cab0190cdb1719fb": "활성화된 모든 그래프에 검색어가 전송됩니다. T3는 대기 중이거나 전송된 인용을 보관합니다."
  }
 diff --git c/apps/web/src/i18n/translations/pl.json w/apps/web/src/i18n/translations/pl.json
-index 4c48770655b21a364539bbf5d8c69f30b08aa57e..d6ecb0e626aa22005ddf63527e42f6ecf52aa32d 100644
+index 4c48770655b21a364539bbf5d8c69f30b08aa57e..e744b9df27f6feee223caf8a6c4446ecd19be4d1 100644
 --- c/apps/web/src/i18n/translations/pl.json
 +++ w/apps/web/src/i18n/translations/pl.json
-@@ -25090,5 +25090,52 @@
+@@ -25090,5 +25090,75 @@
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
@@ -1668,7 +1806,6 @@ index 4c48770655b21a364539bbf5d8c69f30b08aa57e..d6ecb0e626aa22005ddf63527e42f6ec
 +  "41b9b385d3cdee79": "Wybierz źródło Roam",
 +  "298ff7a5cf4e2568": "Niedostępne",
 +  "35e6a88e0fa5477d": "Brak wyników w Roam.",
-+  "1a1c3e869d6a3d8b": "Autoryzuj ten komputer za pomocą jednorazowego kodu.",
 +  "1942f482a587bad0": "Połączenia uległy zmianie. Połącz ponownie i spróbuj jeszcze raz.",
 +  "13ed346455c0865b": "Odblokuj pęk kluczy lub sprawdź zapisany klucz.",
 +  "400c5a1306eaadd5": "Osiągnięto limit zapytań. Spróbuj później.",
@@ -1696,13 +1833,37 @@ index 4c48770655b21a364539bbf5d8c69f30b08aa57e..d6ecb0e626aa22005ddf63527e42f6ec
 +  "c404674ac931b4cd": "Łączenie…",
 +  "2a55fa32c3095a2a": "Nazwa grafu",
 +  "c7db973da64b6215": "Nie wybrano projektów",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Spróbuj ponownie lub użyj kodu parowania, aby zastąpić sparowany profil.",
++  "f1923a55bcc9f460": "Wpisz kod jednorazowy. Tokeny podaje się w opcji Dodaj graf.",
++  "c677367445992b5d": "Kod jest błędny lub wygasł. Uruchom ponownie ./roam.sh connect.",
++  "4a886efc6443b1bd": "Anulowano połączenie.",
++  "ef79f211cdaeb30b": "Nie można zapisać profilu. Sprawdź pamięć lokalną.",
++  "b589c17b3934e45c": "Sprawdź aktualizacje Roam Desktop i łącznika.",
++  "ce96594ab4c649e3": "Otwórz Roam Desktop i odblokuj graf na tym komputerze.",
++  "9f666bd1f19164ca": "Sprawdź port w ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Sprawdź nazwę grafu i utwórz token Desktop na tym komputerze.",
++  "cb329e3cab6fcba8": "Wyszukiwanie wymaga odczytu. Tokeny tylko do dopisywania go nie umożliwiają.",
++  "b6320ee50cdedc13": "Wpisz pełny token grafu. Kody parowania służą do łączenia urządzenia.",
++  "2bcd89aa60e9288b": "Uruchom ./roam.sh connect w folderze łącznika. Użyj kodu w ciągu dziesięciu minut. Poprzedni profil zostanie zastąpiony.",
++  "37df8413b7ba695f": "Sprawdź usługę poleceniem ./roam.sh status i połącz się ponownie.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Sprawdź połączenie, aby ustalić typ",
++  "590a85db88b4f958": "Zezwól tylko wtedy, gdy okno systemowe pokazuje ten sam odcisk.",
++  "0c86f5c8f6fdd23e": "Połącz to urządzenie",
++  "210ec0582cb8ed13": "Zezwól temu profilowi zarządzać połączeniami i przeszukiwać dozwolone grafy.",
++  "8532a77f17e9da55": "Roam Cloud · Zapytania trafiają na serwery Roam. Aplikacja może być zamknięta.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Wyszukiwanie w tym grafie odbywa się na tym komputerze. Graf musi być otwarty i odblokowany.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Połącz to urządzenie",
++  "c4018a2d94ce5905": "Token API",
++  "cab0190cdb1719fb": "Wszystkie włączone grafy otrzymują wyszukiwane słowa. T3 zachowuje cytaty w kolejce i wysłanych wiadomościach."
  }
 diff --git c/apps/web/src/i18n/translations/pt-BR.json w/apps/web/src/i18n/translations/pt-BR.json
-index fa5635dc1a4c5168d7978c8374bf639e75af0b92..224af951a54230692208f078d62dca9624b2e9c1 100644
+index fa5635dc1a4c5168d7978c8374bf639e75af0b92..8a64bd4b1d52cee3f3a9b52afad28f97eb2d7e1b 100644
 --- c/apps/web/src/i18n/translations/pt-BR.json
 +++ w/apps/web/src/i18n/translations/pt-BR.json
-@@ -23449,5 +23449,52 @@
+@@ -23449,5 +23449,75 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
@@ -1726,7 +1887,6 @@ index fa5635dc1a4c5168d7978c8374bf639e75af0b92..224af951a54230692208f078d62dca96
 +  "41b9b385d3cdee79": "Escolher uma fonte do Roam",
 +  "298ff7a5cf4e2568": "Indisponível",
 +  "35e6a88e0fa5477d": "Nenhum resultado no Roam.",
-+  "1a1c3e869d6a3d8b": "Autorize este computador com um código de uso único.",
 +  "1942f482a587bad0": "As conexões mudaram. Reconecte e tente novamente.",
 +  "13ed346455c0865b": "Desbloqueie o chaveiro ou verifique a chave salva.",
 +  "400c5a1306eaadd5": "Limite de solicitações atingido. Tente mais tarde.",
@@ -1754,13 +1914,37 @@ index fa5635dc1a4c5168d7978c8374bf639e75af0b92..224af951a54230692208f078d62dca96
 +  "c404674ac931b4cd": "Conectando…",
 +  "2a55fa32c3095a2a": "Nome do grafo",
 +  "c7db973da64b6215": "Nenhum projeto selecionado",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Tente novamente ou use um código de pareamento para substituir o perfil pareado.",
++  "f1923a55bcc9f460": "Digite o código de uso único. Insira os tokens em Adicionar grafo.",
++  "c677367445992b5d": "Código inválido ou expirado. Execute ./roam.sh connect novamente.",
++  "4a886efc6443b1bd": "Conexão cancelada.",
++  "ef79f211cdaeb30b": "Não foi possível salvar o perfil. Confira o armazenamento local.",
++  "b589c17b3934e45c": "Procure atualizações do Roam Desktop e do conector.",
++  "ce96594ab4c649e3": "Abra o Roam Desktop e desbloqueie o grafo neste computador.",
++  "9f666bd1f19164ca": "Confira a porta em ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Confira o nome do grafo e crie um token Desktop neste computador.",
++  "cb329e3cab6fcba8": "A pesquisa exige acesso de leitura. Tokens que só permitem adicionar dados não podem pesquisar.",
++  "b6320ee50cdedc13": "Digite o token completo do grafo. Os códigos de pareamento servem para conectar este dispositivo.",
++  "2bcd89aa60e9288b": "Execute ./roam.sh connect na pasta do conector. Use o código em até dez minutos. O perfil anterior será substituído.",
++  "37df8413b7ba695f": "Verifique o serviço com ./roam.sh status e reconecte.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Testar conexão para identificar",
++  "590a85db88b4f958": "Permita apenas se a janela do sistema mostrar a mesma impressão digital.",
++  "0c86f5c8f6fdd23e": "Conectar este dispositivo",
++  "210ec0582cb8ed13": "Autorize este perfil a gerenciar conexões e pesquisar nos grafos permitidos.",
++  "8532a77f17e9da55": "Roam Cloud · As pesquisas vão para os servidores do Roam. O Roam pode ficar fechado.",
++  "28f97a7c0daf7ee6": "Roam Desktop · As pesquisas deste grafo ficam neste computador. Mantenha o grafo aberto e desbloqueado.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Conectar este dispositivo",
++  "c4018a2d94ce5905": "Token de API",
++  "cab0190cdb1719fb": "Todos os grafos habilitados recebem os termos de pesquisa. O T3 mantém as citações enviadas e na fila."
  }
 diff --git c/apps/web/src/i18n/translations/ru.json w/apps/web/src/i18n/translations/ru.json
-index 2373a65e1bc3d086add6651e5291186ffe2021a1..8dfa298330dba08c5de23300bfd9e413cf7babfa 100644
+index 2373a65e1bc3d086add6651e5291186ffe2021a1..d7c7849f935d3a2fed99756a82c100e8e8415cdd 100644
 --- c/apps/web/src/i18n/translations/ru.json
 +++ w/apps/web/src/i18n/translations/ru.json
-@@ -24937,5 +24937,52 @@
+@@ -24937,5 +24937,75 @@
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
@@ -1784,7 +1968,6 @@ index 2373a65e1bc3d086add6651e5291186ffe2021a1..8dfa298330dba08c5de23300bfd9e413
 +  "41b9b385d3cdee79": "Выберите источник Roam",
 +  "298ff7a5cf4e2568": "Недоступен",
 +  "35e6a88e0fa5477d": "В Roam ничего не найдено.",
-+  "1a1c3e869d6a3d8b": "Авторизуйте этот компьютер с помощью одноразового кода.",
 +  "1942f482a587bad0": "Подключения изменились. Подключитесь заново и повторите попытку.",
 +  "13ed346455c0865b": "Разблокируйте связку ключей или проверьте сохранённый ключ.",
 +  "400c5a1306eaadd5": "Превышен лимит запросов. Повторите попытку позже.",
@@ -1812,13 +1995,37 @@ index 2373a65e1bc3d086add6651e5291186ffe2021a1..8dfa298330dba08c5de23300bfd9e413
 +  "c404674ac931b4cd": "Подключение…",
 +  "2a55fa32c3095a2a": "Название графа",
 +  "c7db973da64b6215": "Проекты не выбраны",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Повторите попытку или используйте код сопряжения для замены связанного профиля.",
++  "f1923a55bcc9f460": "Введите одноразовый код. Токен вводится при добавлении графа.",
++  "c677367445992b5d": "Код неверен или истёк. Снова выполните ./roam.sh connect.",
++  "4a886efc6443b1bd": "Подключение отменено.",
++  "ef79f211cdaeb30b": "Не удалось сохранить профиль. Проверьте локальное хранилище.",
++  "b589c17b3934e45c": "Проверьте обновления Roam Desktop и коннектора.",
++  "ce96594ab4c649e3": "Откройте Roam Desktop и разблокируйте граф на этом компьютере.",
++  "9f666bd1f19164ca": "Проверьте порт в ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Проверьте имя графа и создайте токен Desktop на этом компьютере.",
++  "cb329e3cab6fcba8": "Для поиска нужен доступ на чтение. Токены только для добавления не позволяют искать.",
++  "b6320ee50cdedc13": "Введите токен графа целиком. Код сопряжения служит для подключения устройства.",
++  "2bcd89aa60e9288b": "Выполните ./roam.sh connect в папке коннектора. Используйте код в течение десяти минут. Предыдущий профиль будет заменён.",
++  "37df8413b7ba695f": "Проверьте службу командой ./roam.sh status и подключитесь снова.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Проверить подключение для определения типа",
++  "590a85db88b4f958": "Разрешайте подключение только при совпадении отпечатков в системном окне и настройках.",
++  "0c86f5c8f6fdd23e": "Подключить устройство",
++  "210ec0582cb8ed13": "Разрешите профилю управлять подключениями и искать в доступных графах.",
++  "8532a77f17e9da55": "Roam Cloud · Запросы отправляются на серверы Roam. Roam можно закрыть.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Поиск по этому графу выполняется на этом компьютере. Оставьте граф открытым и разблокированным.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Подключить устройство",
++  "c4018a2d94ce5905": "Токен API",
++  "cab0190cdb1719fb": "Все подключённые графы получают поисковые запросы. T3 сохраняет цитаты в очереди и отправленных сообщениях."
  }
 diff --git c/apps/web/src/i18n/translations/sv.json w/apps/web/src/i18n/translations/sv.json
-index 26bba7a4e66ef083f658257d283fe6411cc947ee..3443096e872977f2d15eba279263185b7591d825 100644
+index 26bba7a4e66ef083f658257d283fe6411cc947ee..0119e5f43eaebc704f118da1b631908416558cee 100644
 --- c/apps/web/src/i18n/translations/sv.json
 +++ w/apps/web/src/i18n/translations/sv.json
-@@ -23281,5 +23281,52 @@
+@@ -23281,5 +23281,75 @@
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
@@ -1842,7 +2049,6 @@ index 26bba7a4e66ef083f658257d283fe6411cc947ee..3443096e872977f2d15eba279263185b
 +  "41b9b385d3cdee79": "Välj en Roam-källa",
 +  "298ff7a5cf4e2568": "Inte tillgänglig",
 +  "35e6a88e0fa5477d": "Inga resultat i Roam.",
-+  "1a1c3e869d6a3d8b": "Auktorisera datorn med en engångskod.",
 +  "1942f482a587bad0": "Anslutningarna har ändrats. Anslut igen och försök på nytt.",
 +  "13ed346455c0865b": "Lås upp nyckelringen eller kontrollera den sparade nyckeln.",
 +  "400c5a1306eaadd5": "För många förfrågningar. Försök igen senare.",
@@ -1870,13 +2076,37 @@ index 26bba7a4e66ef083f658257d283fe6411cc947ee..3443096e872977f2d15eba279263185b
 +  "c404674ac931b4cd": "Ansluter…",
 +  "2a55fa32c3095a2a": "Grafnamn",
 +  "c7db973da64b6215": "Inga projekt valda",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Försök igen eller använd en parkopplingskod för att ersätta den parkopplade profilen.",
++  "f1923a55bcc9f460": "Ange engångskoden. Ange token under Lägg till graf.",
++  "c677367445992b5d": "Koden är ogiltig eller har gått ut. Kör ./roam.sh connect igen.",
++  "4a886efc6443b1bd": "Anslutningen avbröts.",
++  "ef79f211cdaeb30b": "Det gick inte att spara profilen. Kontrollera lokalt lagringsutrymme.",
++  "b589c17b3934e45c": "Sök efter uppdateringar av Roam Desktop och anslutningsprogrammet.",
++  "ce96594ab4c649e3": "Öppna Roam Desktop och lås upp grafen på den här datorn.",
++  "9f666bd1f19164ca": "Kontrollera porten i ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Kontrollera grafnamnet och skapa en Desktop-token på den här datorn.",
++  "cb329e3cab6fcba8": "Sökning kräver läsbehörighet. En token som bara får lägga till data kan inte söka.",
++  "b6320ee50cdedc13": "Ange hela grafens token. Parkopplingskoder används för att ansluta enheten.",
++  "2bcd89aa60e9288b": "Kör ./roam.sh connect i anslutningsprogrammets mapp. Använd koden inom tio minuter. Den tidigare profilen ersätts.",
++  "37df8413b7ba695f": "Kontrollera hjälptjänsten med ./roam.sh status och anslut igen.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Testa anslutningen för att identifiera typen",
++  "590a85db88b4f958": "Tillåt bara om systemdialogrutan visar samma fingeravtryck.",
++  "0c86f5c8f6fdd23e": "Anslut den här enheten",
++  "210ec0582cb8ed13": "Ge profilen behörighet att hantera anslutningar och söka i tillåtna grafer.",
++  "8532a77f17e9da55": "Roam Cloud · Sökningar skickas till Roams servrar. Roam kan vara stängt.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Sökningar i grafen sker på den här datorn. Håll grafen öppen och upplåst.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Anslut den här enheten",
++  "c4018a2d94ce5905": "API-token",
++  "cab0190cdb1719fb": "Alla aktiverade grafer får söktermerna. T3 sparar köade och skickade citat."
  }
 diff --git c/apps/web/src/i18n/translations/zh.json w/apps/web/src/i18n/translations/zh.json
-index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..4385bdfd1be8bf38b709e980897f87dcf8ac2aa4 100644
+index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..55ddbc90fecdd498c02b49cc5c6667ebd4616888 100644
 --- c/apps/web/src/i18n/translations/zh.json
 +++ w/apps/web/src/i18n/translations/zh.json
-@@ -21856,5 +21856,52 @@
+@@ -21856,5 +21856,75 @@
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
    "a9de1f058a7e1f55": ["输出：", ["tokens"]],
@@ -1900,7 +2130,6 @@ index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..4385bdfd1be8bf38b709e980897f87dc
 +  "41b9b385d3cdee79": "选择 Roam 来源",
 +  "298ff7a5cf4e2568": "不可用",
 +  "35e6a88e0fa5477d": "Roam 中没有匹配结果。",
-+  "1a1c3e869d6a3d8b": "使用一次性代码授权此电脑。",
 +  "1942f482a587bad0": "连接已变更。请重新连接后重试。",
 +  "13ed346455c0865b": "请解锁密钥环或检查已保存的密钥。",
 +  "400c5a1306eaadd5": "请求过于频繁，请稍后重试。",
@@ -1928,7 +2157,31 @@ index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..4385bdfd1be8bf38b709e980897f87dc
 +  "c404674ac931b4cd": "正在连接…",
 +  "2a55fa32c3095a2a": "图谱名称",
 +  "c7db973da64b6215": "未选择项目",
-+  "abe1eee8716630ec": "Roam Research"
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "请重试，或使用配对码替换已配对的配置文件。",
++  "f1923a55bcc9f460": "请输入一次性配对码。图谱令牌应在“添加图谱”中输入。",
++  "c677367445992b5d": "配对码无效或已过期。请重新运行 ./roam.sh connect。",
++  "4a886efc6443b1bd": "连接已取消。",
++  "ef79f211cdaeb30b": "无法保存此配置文件。请检查本地存储。",
++  "b589c17b3934e45c": "请检查 Roam Desktop 和连接器是否有更新。",
++  "ce96594ab4c649e3": "请在此电脑上打开 Roam Desktop 并解锁图谱。",
++  "9f666bd1f19164ca": "请检查 ~/.roam-local-api.json 中的端口。",
++  "38ea333dbad99732": "请检查图谱名称并在此电脑上创建 Desktop 令牌。",
++  "cb329e3cab6fcba8": "搜索需要读取权限。仅追加令牌无法搜索。",
++  "b6320ee50cdedc13": "请输入完整的图谱令牌。配对码用于连接此设备。",
++  "2bcd89aa60e9288b": "请在连接器目录中运行 ./roam.sh connect。请在十分钟内使用配对码，配对后会替换之前的配置文件。",
++  "37df8413b7ba695f": "请用 ./roam.sh status 检查辅助服务，然后重新连接。",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "测试连接以识别类型",
++  "590a85db88b4f958": "仅当系统对话框显示相同指纹时才允许连接。",
++  "0c86f5c8f6fdd23e": "连接此设备",
++  "210ec0582cb8ed13": "允许此配置文件管理连接并搜索有权访问的图谱。",
++  "8532a77f17e9da55": "Roam Cloud · 搜索请求会发送至 Roam 服务器。Roam 可以保持关闭。",
++  "28f97a7c0daf7ee6": "Roam Desktop · 此图谱的搜索在本机进行。请保持图谱打开并解锁。",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "连接此设备",
++  "c4018a2d94ce5905": "API 令牌",
++  "cab0190cdb1719fb": "所有启用的图谱都会收到搜索词。T3 会保留排队中和已发送的引用。"
  }
 diff --git c/apps/web/src/lib/composerContextRecords.ts w/apps/web/src/lib/composerContextRecords.ts
 index 51c03da61e8d165abec432e0574a45a0fa774bc1..2fb5d168aa47f91d5e35397c157495fcb565c413 100644

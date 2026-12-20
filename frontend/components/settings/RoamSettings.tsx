@@ -2,9 +2,20 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT, T } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { PlusIcon } from "lucide-react";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { projectEnvironment } from "../../state/projects";
+import { connectionKind, type Connection } from "../../roam/token";
 import { applyCatalog, scopeOf } from "../../roam/client";
 import { allowsProject } from "../../roam/access";
-import { manage, authorize, forget, type Catalog, type GraphInfo } from "../../roam/transport";
+import {
+  manage,
+  authorize,
+  connect,
+  forget,
+  type Catalog,
+  type GraphInfo,
+} from "../../roam/transport";
 import { useProjects } from "../../state/entities";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { Button } from "../ui/button";
@@ -35,6 +46,10 @@ export function RoamSettings() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [status, setStatus] = useState<Record<string, string>>({});
+  const [manual, setManual] = useState(false);
+  const [fingerprint, setFingerprint] = useState("");
+  const approval = useRef<AbortController | null>(null);
+  const [connection, setConnection] = useState<Connection>();
   const [tested, setTested] = useState("");
   const [filter, setFilter] = useState("");
   const [includeAll, setIncludeAll] = useState(true);
@@ -45,9 +60,31 @@ export function RoamSettings() {
   const credentials = editor?.mode === "add" || editor?.mode === "replace";
   const issue = (e: unknown) => {
     switch (e instanceof Error ? e.message : "") {
-      case "identity":
       case "authorize":
-        return gt`Authorize this desktop with a one-time code.`;
+        return "";
+      case "manual":
+      case "identity":
+        return gt`Try again or use a pairing code to replace a paired profile.`;
+      case "bad-code":
+        return gt`Enter the one-time code. Graph tokens go in Add graph.`;
+      case "expired-code":
+        return gt`Invalid or expired code. Run ./roam.sh connect again.`;
+      case "denied":
+        return gt`Connection canceled.`;
+      case "storage":
+        return gt`Unable to save this profile. Check desktop storage.`;
+      case "desktop-version":
+        return gt`Check for updates to Roam Desktop and the connector.`;
+      case "desktop-unavailable":
+        return gt`Open Roam Desktop and unlock the graph on this computer.`;
+      case "desktop-config":
+        return gt`Check the port in ~/.roam-local-api.json.`;
+      case "desktop-token":
+        return gt`Check the graph name and create a Desktop token on this computer.`;
+      case "read-scope":
+        return gt`Search requires read access. Append-only tokens cannot search.`;
+      case "token-format":
+        return gt`Enter a complete graph token. Pairing codes are for connecting this device.`;
       case "stale":
         return gt`Connections changed. Reconnect and try again.`;
       case "locked":
@@ -57,16 +94,22 @@ export function RoamSettings() {
       case "duplicate":
         return gt`Graph already added.`;
       case "reauthorize":
-        return gt`Roam rejected access. Check the graph name and key.`;
+        return [
+          gt`Roam rejected access. Check the graph name and key.`,
+          gt`Search requires read access. Append-only tokens cannot search.`,
+        ].join(" ");
       case "invalid-input":
       case "invalid-query":
         return gt`Check the graph name and API key.`;
       default:
-        return gt`Roam is unavailable. Check the connector.`;
+        return credentials || data
+          ? gt`Roam is unavailable. Check the connector.`
+          : gt`Check the helper with ./roam.sh status, then reconnect.`;
     }
   };
   function edit(next: Editor | null) {
     if (key.current) key.current.value = "";
+    setConnection(undefined);
     setEditor(next);
     setIncludeAll(true);
     setFilter("");
@@ -94,6 +137,7 @@ export function RoamSettings() {
       });
     return () => {
       alive = false;
+      approval.current?.abort();
     };
   }, []);
   async function run(action: string, target?: GraphInfo, extra: object = {}) {
@@ -104,10 +148,34 @@ export function RoamSettings() {
     try {
       if (action === "forget") {
         await forget();
+        setManual(false);
         applyCatalog({ graphs: [], revision: 0, cleanup: 0 });
         setData(null);
         edit(null);
         return;
+      }
+      if (action === "connect") {
+        const controller = new AbortController();
+        approval.current = controller;
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId: local,
+            input: {
+              cwd: "/",
+              relativePath: "~/.local/state/roam-chat-context/approval.json",
+              allowMissing: true,
+            },
+          }),
+          {
+            refresh: true,
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+          },
+        );
+        if (result._tag !== "Success" || result.value.truncated || !result.value.contents)
+          throw new Error("manual");
+        await connect(result.value.contents, setFingerprint, controller.signal);
+        action = "list";
       }
       if (action === "authorize") {
         const value = code.current!.value;
@@ -131,12 +199,15 @@ export function RoamSettings() {
         ...candidate,
       });
       update(next);
-      if (target && (action === "save" || action === "test"))
+      if (target && (action === "save" || (action === "test" && !credentials)))
         setStatus((s) => ({ ...s, [target.id]: verified + " · " + new Date().toLocaleString() }));
       if (action === "test")
         setTested(target?.name ?? String("name" in candidate ? candidate.name : ""));
       else if (action !== "grant") edit(null);
     } catch (err) {
+      if (action === "authorize") requestAnimationFrame(() => code.current?.focus());
+      setConnection(undefined);
+      setTested("");
       if (key.current) key.current.value = "";
       if (action === "list" || (err instanceof Error && err.message === "identity")) {
         setData(null);
@@ -144,8 +215,10 @@ export function RoamSettings() {
       }
       if (target && action === "test" && !credentials)
         setStatus((s) => ({ ...s, [target.id]: issue(err) }));
-      setError(issue(err));
+      setError(approval.current?.signal.aborted ? "" : issue(err));
     } finally {
+      approval.current = null;
+      setFingerprint("");
       setBusy(false);
     }
   }
@@ -210,7 +283,18 @@ export function RoamSettings() {
             {data.graphs.map((g) => (
               <SettingsRow
                 key={g.id}
-                title={g.name}
+                title={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {g.name}
+                    <span className="text-muted-foreground rounded border px-1.5 text-xs font-normal">
+                      {g.connection === "desktop"
+                        ? gt`Desktop`
+                        : g.connection === "cloud"
+                          ? gt`Cloud`
+                          : gt`Test connection to identify`}
+                    </span>
+                  </span>
+                }
                 description={
                   <span>
                     {status[g.id] ?? verified + " · " + new Date(g.checked).toLocaleString()}
@@ -260,30 +344,78 @@ export function RoamSettings() {
               />
             ) : null}
           </>
-        ) : busy ? (
-          <SettingsRow title={gt`Connecting…`} />
+        ) : fingerprint ? (
+          <SettingsRow
+            title={
+              <span role="status" className="font-mono tracking-wide">
+                {fingerprint}
+              </span>
+            }
+            description={gt`Allow only if the system dialog shows the same fingerprint.`}
+            control={
+              <Button size="sm" variant="outline" onClick={() => approval.current?.abort()}>
+                <T>Cancel</T>
+              </Button>
+            }
+          />
+        ) : !manual ? (
+          <SettingsRow
+            title={gt`Connect this device`}
+            description={gt`Approve this profile to manage connections and search permitted graphs.`}
+            control={
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={busy || !local} onClick={() => void run("connect")}>
+                  <T>Connect this device</T>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setManual(true);
+                    setError("");
+                  }}
+                >
+                  <T>Use a pairing code instead</T>
+                </Button>
+              </div>
+            }
+          />
         ) : (
           <SettingsRow
             title={gt`One-time pairing code`}
-            description={<code>./roam.sh connect</code>}
+            description={gt`Run ./roam.sh connect in the connector folder. Use the code within ten minutes. This replaces the previous profile.`}
             control={
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
                   void run("authorize");
                 }}
-                className="flex gap-2"
+                className="flex flex-wrap gap-2"
               >
                 <Input
                   ref={code}
+                  disabled={busy}
                   type="password"
                   required
                   size="sm"
                   autoComplete="off"
                   aria-label={gt`One-time pairing code`}
                 />
-                <Button size="sm" type="submit">
+                <Button size="sm" disabled={busy} type="submit">
                   <T>Connect Roam</T>
+                </Button>
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={busy}
+                  variant="ghost"
+                  onClick={() => {
+                    setManual(false);
+                    setError("");
+                  }}
+                >
+                  <T>Cancel</T>
                 </Button>
               </form>
             }
@@ -359,6 +491,10 @@ export function RoamSettings() {
                       <T>Graph name</T>
                       <Input
                         ref={name}
+                        onChange={() => {
+                          setTested("");
+                          setError("");
+                        }}
                         autoComplete="off"
                         required
                         maxLength={100}
@@ -368,9 +504,14 @@ export function RoamSettings() {
                     </label>
                   ) : null}
                   <label className="grid gap-1.5 text-sm">
-                    <T>API key</T>
+                    <T>API token</T>
                     <Input
                       ref={key}
+                      onChange={(event) => {
+                        setConnection(connectionKind(event.currentTarget.value));
+                        setTested("");
+                        setError("");
+                      }}
                       type="password"
                       autoComplete="new-password"
                       required
@@ -379,6 +520,21 @@ export function RoamSettings() {
                       spellCheck={false}
                     />
                   </label>
+                  <div className="text-muted-foreground space-y-1 text-xs">
+                    <p role="status">
+                      {connection === "cloud"
+                        ? gt`Roam Cloud · Searches go to Roam’s servers. Roam can stay closed.`
+                        : connection === "desktop"
+                          ? gt`Roam Desktop · Searches stay on this computer for this graph. Keep it open and unlocked.`
+                          : gt`Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).`}
+                    </p>
+                    <p>
+                      <T>
+                        All enabled graphs receive search terms. T3 retains queued and sent
+                        citations.
+                      </T>
+                    </p>
+                  </div>
                   {!graph ? (
                     <label className="flex items-center gap-2 text-sm">
                       <Checkbox

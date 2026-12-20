@@ -28,6 +28,7 @@ def item(i, tag=None, **fields):
 
 
 class Queue(unittest.TestCase):
+    @patch("sys.platform", "linux")
     def test_stage_failure_never_promotes_and_records_actionable_status(self):
         db = {"version": 1, "jobs": {}}
         meta = n.release(item(2, s.BASE))
@@ -160,8 +161,10 @@ class Changes(unittest.TestCase):
             if path.is_file()
         }
         sources = {str(path.relative_to(s.ROOT)) for path in s.OVERLAY.values()}
-        self.assertEqual(sources, files | {"helper/wire.ts", "helper/access.ts"})
-        self.assertEqual(len(sources), 11)
+        self.assertEqual(
+            sources, files | {"helper/wire.ts", "helper/access.ts", "helper/token.ts"}
+        )
+        self.assertEqual(len(sources), 12)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
             s.git(work, "init", "-q")
@@ -169,6 +172,21 @@ class Changes(unittest.TestCase):
             self.assertEqual(set(s.git(work, "ls-files").splitlines()), set(s.OVERLAY))
             for name, src in s.OVERLAY.items():
                 self.assertEqual((work / name).read_bytes(), src.read_bytes())
+
+    def test_stable_mentions_import_is_scoped_to_the_correct_version(self):
+        name = s.WEB + "roam/references.test.ts"
+        for tag in (s.FIRST, s.BASE, *s.MAC_TAGS):
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp).resolve()
+                s.git(work, "init", "-q")
+                s.overlay(work, tag)
+                expected = s.OVERLAY[name].read_text()
+                if tag == s.STABLE_17:
+                    expected = expected.replace(
+                        '"../composer-editor-mentions"',
+                        '"@t3tools/client-runtime/composer-editor/mentions"',
+                    )
+                self.assertEqual((work / name).read_text(), expected)
 
     def test_reject_overlay_collision_before_any_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -255,7 +273,7 @@ class Changes(unittest.TestCase):
             log = Path(temp) / "log"
             log.write_text("PASS complete verification")
             with self.assertRaises(s.Review):
-                evidence(log)
+                evidence(log, s.BASE)
 
 
 class Publication(unittest.TestCase):

@@ -61,7 +61,7 @@ async function run(){
       assert.equal(data.build,descriptor[scenario==="rollback"?"previous":"current"].id);
       await win.reload();
       await win.waitForFunction(tag=>document.documentElement.dataset.roamVersion===tag,tag,{timeout:30000});
-      if (mac && scenario === "normal") await require("../checks/settings.cjs")(win);
+      if (scenario === "normal") await require("../checks/settings.cjs")(win);
       console.log("Matched",data.version,"with",data.assets,"loaded assets");
     }
     console.log("PASS packaged",tag,scenario);

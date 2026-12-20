@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, globSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync, globSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -41,16 +41,21 @@ try {
   };
   const catalog = openCatalog(dir, vault, (name) => demo(name as "Demo" | "Other"));
   for (const scheme of ["t3code", "t3code-dev"]) {
-    for (const phase of ["enroll", "restore"]) {
+    const phases = scheme === "t3code" ? ["storage", "enroll", "restore"] : ["enroll", "restore"];
+    for (const phase of phases) {
       const server = await listenV2(catalog, dir, {
         port: 0,
         development: scheme === "t3code-dev",
+        approve: scheme === "t3code" ? async (fingerprint) => {
+          writeFileSync(join(dir, "fingerprint"), fingerprint, { mode: 0o600 });
+          return true;
+        } : undefined,
         onCode: (value) => {
           if (value) writeFileSync(join(dir, "code"), value, { mode: 0o600 });
         },
       });
       try {
-        if (phase === "enroll") await server.issue();
+        if (phase === "enroll" && scheme === "t3code-dev") await server.issue();
         const env = { ...process.env };
         delete env.ELECTRON_RUN_AS_NODE;
         const child = spawn(
@@ -61,6 +66,9 @@ try {
         );
         const [status, signal] = await once(child, "exit");
         if (status !== 0) throw new Error("Profile check failed " + (signal ?? status));
+        if (phase === "storage" && existsSync(join(dir, "profile.json"))) {
+          throw new Error("Failed local storage must not pair a device");
+        }
       } finally {
         await server.close();
       }

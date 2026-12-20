@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from build import CACHE, LIVE, STATE
-from macos import STABLE, desktop
+from macos import installed_tag
 from source import ROOT, Review
 
 LABEL = "com.roam-chat-context.helper"
@@ -88,11 +88,13 @@ def private(path):
 
 
 def verified():
+    tag = installed_tag()
     subprocess.run(
-        [ROOT / "nightly.sh", "verify-live", STABLE],
+        [ROOT / "nightly.sh", "verify-live", tag],
         check=True,
         stdout=subprocess.DEVNULL,
     )
+    return tag
 
 
 def ready():
@@ -141,7 +143,7 @@ def service(action):
     if action not in ("install", "status", "restart", "connect"):
         raise Review("Use ./roam.sh install|status|restart|connect|stop|disable")
 
-    verified()
+    tag = verified()
     if action == "install":
         if not loaded:
             port()
@@ -204,7 +206,11 @@ end run
             check=True,
         )
     else:
-        print(f"Helper active · {STABLE}\nView → Use Custom Frontend…\n{LIVE}")
+        print(f"Helper active · {tag}\nView → Use Custom Frontend…\n{LIVE}")
+        if action == "install":
+            print(
+                "Open Settings → Roam Research → Connect this device. For manual pairing, use ./roam.sh connect."
+            )
 
 
 def install(mode):
@@ -229,7 +235,7 @@ def install(mode):
         ],
         check=True,
     )
-    desktop()
+    tag = installed_tag()
     if not job(False):
         port()
     with tempfile.TemporaryDirectory() as tmp:
@@ -239,7 +245,7 @@ def install(mode):
         )
     if shutil.disk_usage(ROOT).free < 10 * (1 << 30):
         raise Review("At least 10 GiB free space required")
-    print(f"Prerequisites verified for {STABLE}", flush=True)
+    print(f"Prerequisites verified for {tag}", flush=True)
     if mode == "--check":
         return
     if mode and (STATE / "automatic").exists():
@@ -274,10 +280,10 @@ def install(mode):
             env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(CACHE / "browsers")},
         )
         subprocess.run(
-            [ROOT / "nightly.sh", "stage" if mode else "prepare", STABLE], check=True
+            [ROOT / "nightly.sh", "stage" if mode else "prepare", tag], check=True
         )
         if mode:
-            subprocess.run([ROOT / "nightly.sh", "verify", STABLE], check=True)
+            subprocess.run([ROOT / "nightly.sh", "verify", tag], check=True)
             print("Prepared only. No services or scheduling changed.")
             return
         if VAULT.parent.resolve() != VAULT.parent:

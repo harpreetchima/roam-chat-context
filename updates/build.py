@@ -15,6 +15,8 @@ from source import (
     OVERLAY,
     ROOT,
     ROUTE,
+    STABLE,
+    STABLE_17,
     Quarantine,
     Retry,
     Review,
@@ -85,12 +87,13 @@ def select_electron(work):
     return dest
 
 
-def evidence(log):
+def evidence(log, tag):
     text = re.sub(r"\x1b\[[0-9;]*[mK]", "", log.read_text(errors="replace"))
     markers = [
         "PASS isolated macOS network and files"
         if sys.platform == "darwin"
         else "PASS isolated network and display",
+        "PASS profile t3code storage",
         "PASS profile t3code enroll",
         "PASS profile t3code-dev enroll",
         "PASS profile t3code restore",
@@ -98,6 +101,10 @@ def evidence(log):
         "Found no warnings, lint errors, or type errors",
         "i18n catalogs match",
         "PASS complete verification",
+        "Desktop credentials bypass environment proxies",
+        "Native approval binds one profile",
+        "manual codes expire",
+        "connection labels follow committed slots",
         "RoamContext.integration.test.ts (6 tests)",
         "roam/references.test.ts (",
         "ChatView.browser.test.tsx (",
@@ -105,24 +112,27 @@ def evidence(log):
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        # Stable 0.1.16 predates four nightly tests. Require its exact inventory.
+        inventory = {STABLE: (262, 19, 20, 70), STABLE_17: (310, 21, 28, 110)}
+        if tag not in inventory:
+            raise Review("Missing verification inventory for this release")
+        total, queued, chat, markdown = inventory[tag]
         markers += [
             "Test Files  12 passed (12)",
-            "useQueuedRunEdit.browser.test.tsx (19 tests)",
-            "ChatView.browser.test.tsx (20 tests)",
-            "ChatMarkdown.browser.test.tsx (70 tests)",
+            f"useQueuedRunEdit.browser.test.tsx ({queued} tests)",
+            f"ChatView.browser.test.tsx ({chat} tests)",
+            f"ChatMarkdown.browser.test.tsx ({markdown} tests)",
             "roam/references.test.ts (11 tests)",
         ]
     suites = re.findall(r"Tests\s+(\d+) passed \((\d+)\)", text)
     helpers = re.search(r"(?:ℹ|#) pass (\d+)", text)
     if (
         not helpers
-        or int(helpers[1]) < 12
+        or int(helpers[1]) < 23
         or len(suites) != 2
         or any(a != b for a, b in suites)
         or int(suites[0][0]) < 6
         or (
-            int(suites[1][0]) != 262
+            int(suites[1][0]) != total
             if sys.platform == "darwin"
             else int(suites[1][0]) < 266
         )
@@ -212,7 +222,7 @@ def build(work, tag, sha, inputs, log, progress):
         out.write(identity)
     progress("verifying")
     step("verify", work, log)
-    result = evidence(log)
+    result = evidence(log, tag)
     if any(digest(regular(work, name)) != value for name, value in protected.items()):
         raise Review("Unexpected source changes during verification")
     changed = set(regular(work, ".git/changed").read_text().splitlines())

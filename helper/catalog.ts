@@ -2,12 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { cloud, Failure, type Graph, validName } from "./roam.ts";
+import { connectGraph, Failure, type Graph, validName } from "./roam.ts";
+import { connectionKind, normalizeToken, type Connection } from "./token.ts";
 import { requireInput, reference } from "./input.ts";
 import { allowsProject, scopeEnvironment, validScope, type ProjectAccess } from "./access.ts";
 
 type Credential = { name: string; slot: string };
-type Entry = Credential & ProjectAccess & { id: string; checked: number };
+type Entry = Credential & ProjectAccess & { id: string; checked: number; connection?: Connection };
 type Manifest = { version: 2; revision: number; entries: Entry[]; pending: Credential[] };
 type Body = Record<string, unknown>;
 export type Vault = {
@@ -21,7 +22,13 @@ function keyring(op: string, entry: Credential, token?: string): Promise<string>
   return new Promise((resolve, reject) => {
     const child = execFile(
       mac ? join(import.meta.dirname, "../.tools/keychain") : "secret-tool",
-      mac ? [op, entry.slot] : [op, ...(op === "store" ? ["--label=Roam Chat Context (" + entry.name + ")"] : []), ...attributes],
+      mac
+        ? [op, entry.slot]
+        : [
+            op,
+            ...(op === "store" ? ["--label=Roam Chat Context (" + entry.name + ")"] : []),
+            ...attributes,
+          ],
       { timeout: 15000, maxBuffer: 8192, encoding: "utf8" },
       (err, out) => {
         if (err) reject(new Failure(423, "locked"));
@@ -94,12 +101,11 @@ export async function verify(graph: Graph, signal: AbortSignal) {
 }
 export function parseToken(value: unknown) {
   requireInput(typeof value === "string");
-  const token = value.trim().replace(/^Bearer\s+/i, "");
-  requireInput(/^roam-graph-token-[\w-]{1,1024}$/.test(token));
-  return token;
+  if (!connectionKind(value)) throw new Failure(400, "token-format");
+  return normalizeToken(value);
 }
 
-export function openCatalog(dir: string, vault: Vault, create = cloud) {
+export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   const file = join(dir, "graphs.json");
   let db: Manifest;
   try {
@@ -114,6 +120,9 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
       requireInput(
         validName(row.name) &&
           typeof row.id === "string" &&
+          (row.connection === undefined ||
+            row.connection === "desktop" ||
+            row.connection === "cloud") &&
           Array.isArray(row.scopes) &&
           row.scopes.every(validScope),
       );
@@ -134,6 +143,9 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
   let changing = false;
   const current = new Map<string, AbortController>();
   const metadata = (e: Entry) => ({ name: e.name, id: e.id });
+  // Learn legacy kinds on a successful saved-key test, without touching disk or
+  // opening the keyring simply to render Settings. Slots change on replacement.
+  const identified = new Map<string, Connection>();
   function list() {
     return {
       revision: db.revision,
@@ -142,6 +154,7 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
         ...metadata(e),
         scopes: e.scopes,
         checked: e.checked,
+        connection: e.connection ?? identified.get(e.slot),
         ...(e.allProjects ? { allProjects: e.allProjects } : {}),
       })),
     };
@@ -202,12 +215,17 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
         typeof name === "string" && validName(name) && (!old || !body.name || name === body.name),
       );
       if (!old && db.entries.some((e) => e.name === name)) throw new Failure(409, "duplicate");
-      const token = action === "test" && old && body.token === undefined
-        ? await vault.get(old)
-        : parseToken(body.token);
+      const token =
+        action === "test" && old && body.token === undefined
+          ? await vault.get(old)
+          : parseToken(body.token);
       await verify(create(name, token), signal);
       signal.throwIfAborted();
-      if (action === "test") return list();
+      const connection = connectionKind(token);
+      if (action === "test") {
+        if (old && body.token === undefined && connection) identified.set(old.slot, connection);
+        return list();
+      }
       let entry: Entry = {
         name,
         id: old?.id ?? randomBytes(9).toString("base64url"),
@@ -215,6 +233,7 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
         scopes: old?.scopes ?? [],
         ...(old?.allProjects ? { allProjects: old.allProjects } : {}),
         checked: Date.now(),
+        connection,
       };
       if (!old && body.environment !== undefined) {
         entry = grant(entry, { ...body, enabled: true });

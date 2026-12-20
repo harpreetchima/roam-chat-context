@@ -19,10 +19,10 @@ import publish
 from build import CACHE, LIVE, STATE
 from source import (
     COMMITS,
+    MAC_TAGS,
     NIGHTLY,
     ROOT,
     SHA,
-    STABLE,
     TAG,
     Quarantine,
     Retry,
@@ -74,7 +74,7 @@ def release(item, *, stable=False):
     tag = item.get("tag_name", "")
     if not (
         isinstance(tag, str)
-        and (tag == STABLE if stable else NIGHTLY.fullmatch(tag))
+        and (tag in MAC_TAGS if stable else NIGHTLY.fullmatch(tag))
         and item.get("prerelease") is (not stable)
         and item.get("draft") is False
         and item.get("published_at")
@@ -84,7 +84,7 @@ def release(item, *, stable=False):
     if item.get("url") != API + "/" + str(item["id"]):
         raise Review("Unexpected release repository")
     commit = item.get("target_commitish", "")
-    if stable and commit != COMMITS[STABLE]:
+    if stable and commit != COMMITS[tag]:
         raise Quarantine("Stable release source changed")
     return {
         "tag": tag,
@@ -98,7 +98,7 @@ def by_tag(tag):
     if not TAG.fullmatch(tag):
         raise Review("An exact release tag is required")
     item, _ = request("/tags/" + tag)
-    meta = release(item, stable=tag == STABLE)
+    meta = release(item, stable=tag in MAC_TAGS)
     if not meta or meta["tag"] != tag:
         raise Review("Not a published T3 release")
     return meta, item
@@ -164,8 +164,7 @@ def discover(db, installed, fetch=request):
 
 def installed_tag():
     if sys.platform == "darwin":
-        macos.desktop()
-        return STABLE
+        return macos.installed_tag()
     info = subprocess.run(
         ["t3", "--version"], check=False, capture_output=True, text=True, timeout=35
     )
@@ -180,7 +179,10 @@ def installed_tag():
 def load():
     data = parse(LEDGER.read_text()) if LEDGER.exists() else {"version": 1, "jobs": {}}
     if data["version"] != 1 or not all(
-        TAG.fullmatch(t) and t == j["tag"] for t, j in data["jobs"].items()
+        TAG.fullmatch(t)
+        and t == j["tag"]
+        and (t in MAC_TAGS) == (sys.platform == "darwin")
+        for t, j in data["jobs"].items()
     ):
         raise Review("Invalid updater ledger")
     return data
@@ -315,7 +317,7 @@ def finish(work, info, log, app, automatic):
     tag = info["tag"]
     if (
         build.fingerprint(tag) != info["sourceDigest"]
-        or build.evidence(log) != info["checks"]
+        or build.evidence(log, tag) != info["checks"]
         or digest(build.regular(work, ".git/frontend.patch")) != info["patchSha256"]
     ):
         raise Quarantine("Verification receipt changed before publication")
@@ -442,6 +444,8 @@ def check(db, args):
             )
             return 0
         args.tag = installed
+    if sys.platform == "darwin" and args.tag != installed:
+        raise Review("Prepare only the installed Mac version")
     if args.action == "check" and sys.platform != "darwin":
         if db.get("nextPoll", 0) > now:
             print("Release API retry deferred")
@@ -547,7 +551,7 @@ def main():
     os.umask(0o077)
     if hasattr(args, "tag") and not TAG.fullmatch(args.tag):
         parser.error("Use the full release tag")
-    if hasattr(args, "tag") and (sys.platform == "darwin") != (args.tag == STABLE):
+    if hasattr(args, "tag") and (sys.platform == "darwin") != (args.tag in MAC_TAGS):
         parser.error("Unsupported release for this platform")
     STATE.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -585,9 +589,18 @@ def main():
     if args.action == "auto":
         installed = installed_tag()
         job = db["jobs"].get(installed)
-        if not job or job["status"] != "ready":
+        if (
+            not job
+            or job["status"] != "ready"
+            or (
+                sys.platform == "darwin"
+                and job.get("inputs") != build.fingerprint(installed)
+            )
+        ):
             raise Review("Prepare the installed release first")
         for tag, j in db["jobs"].items():
+            if sys.platform == "darwin" and tag != installed:
+                continue
             if j["status"] == "ready" and not j.get("activeFolder"):
                 # Preserve the first verified backup when enrolling a new folder.
                 prepared = publish.pointer(STAGING, tag)
@@ -603,7 +616,7 @@ def main():
         print(LIVE)
         return 0
     if args.action in ("verify", "verify-live", "rollback"):
-        if sys.platform == "darwin" and args.action == "verify-live":
+        if sys.platform == "darwin" and args.action in ("verify-live", "rollback"):
             macos.desktop(args.tag)
         job = db["jobs"].get(args.tag)
         if not job or "record" not in job:

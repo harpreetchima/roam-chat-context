@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from build import regular
-from source import ROOT, SHA, STABLE, TAG, Quarantine, Review, digest, parse
+from source import MAC_TAGS, ROOT, SHA, TAG, Quarantine, Review, digest, parse
 
 HEX = re.compile("[a-f0-9]{64}")
 
@@ -34,17 +34,23 @@ def atomic(path, value):
 
 def loader(name):
     # Keep the trusted Linux entry byte-identical. On macOS allow only the
-    # one reviewed stable tag, before even requesting a pointer.
+    # reviewed stable tags, before even requesting a pointer.
     contents = (ROOT / "updates" / name).read_bytes()
     if name == "loader.js" and sys.platform == "darwin":
         check = b"!nightly.test(tag)"
         if contents.count(check) != 1:
             raise Review("Review desktop version guard")
-        contents = contents.replace(check, f'tag !== "{STABLE}"'.encode())
+        guard = " && ".join(f'tag !== "{tag}"' for tag in MAC_TAGS)
+        contents = contents.replace(check, guard.encode())
     return contents
 
 
-def initialize(folder):
+# Exact generated Mac loader from connector 0.11.0. Upgrade only after all
+# existing entry files pass inspection, during promotion of a verified build.
+OLD_MAC_LOADER = "f4efa96d40c508132a705770070027037077848e71028d60912458b85613b9cc"
+
+
+def initialize(folder, *, upgrade=False):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if folder.resolve() != folder or folder.stat().st_mode & 0o022:
         raise Review("Managed path must be real and private")
@@ -53,18 +59,45 @@ def initialize(folder):
         d.mkdir(mode=0o700, exist_ok=True)
         if d.resolve() != d:
             raise Review("Redirected publication path")
-    for name in ["loader.js", "index.html"]:
+    changes = []
+    for name in ["index.html", "loader.js"]:
         target = folder / name
         source = loader(name)
+        if target.is_symlink():
+            raise Review("Redirected entry file")
         if target.exists():
-            if regular(folder, name).read_bytes() != source:
+            current = regular(folder, name)
+            if upgrade and sys.platform == "darwin":
+                info = current.stat()
+                if (
+                    folder.stat().st_uid != os.getuid()
+                    or info.st_uid != os.getuid()
+                    or info.st_mode & 0o022
+                    or info.st_nlink != 1
+                ):
+                    raise Review(
+                        "Unsafe managed entry. Check ownership and permissions."
+                    )
+            if current.read_bytes() == source:
+                continue
+            if not (
+                upgrade
+                and sys.platform == "darwin"
+                and name == "loader.js"
+                and digest(current) == OLD_MAC_LOADER
+                and (folder / "index.html").is_file()
+            ):
                 raise Review(
                     "Managed loader changed. Review before replacing the trusted entry."
                 )
-        else:
-            temp = folder / (name + ".new")
+        changes.append((target, source))
+    for target, source in changes:
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".entry-") as tmp:
+            temp = Path(tmp) / target.name
             with temp.open("xb") as f:
                 f.write(source)
+                f.flush()
+                os.fsync(f.fileno())
             temp.replace(target)
 
 
@@ -191,7 +224,7 @@ def activate(folder, tag, record):
 
 def promote(staging, folder, tag, record):
     verify(staging, tag, record)
-    initialize(folder)
+    initialize(folder, upgrade=True)
     dest = folder / "builds" / record["id"]
     if not dest.exists():
         with tempfile.TemporaryDirectory(dir=folder / "builds", prefix=".copy-") as tmp:

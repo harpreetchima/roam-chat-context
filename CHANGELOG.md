@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Approve a new T3 profile from **Settings → Roam Research → Connect this device**. Manual pairing remains available for recovery and replacement, with separate guidance for malformed and expired codes ([#5](https://github.com/harpreetchima/roam-chat-context/issues/5)).
+- Use one graph form for **Cloud** and **Desktop**. T3 previews the destination and saves a label after verification. Desktop requests bypass environment proxies, refuse redirects and never fall back to Cloud. Based on [@salmonumbrella’s contribution](https://github.com/harpreetchima/roam-chat-context/pull/7) for [#6](https://github.com/harpreetchima/roam-chat-context/issues/6).
+- Add a version-matched Apple silicon build for **T3 Code (Beta) v0.1.17** alongside **v0.1.16**, with a guarded upgrade from the original 0.11.0 Mac loader ([#4](https://github.com/harpreetchima/roam-chat-context/issues/4)).
+
 ## [0.11.0] - 2026-12-19
 
 ### Added
