@@ -1,6 +1,6 @@
 # Roam Chat Context
 
-Ask Codex or Claude Code about your Roam Research notes in T3 Code desktop chat. Type `((` to find a block or `[[` to find a page. When a reply cites a block, read it inline or open the original in Roam.
+Ask Codex or Claude Code about your Roam Research notes in T3 Code desktop chat. Type `((` to find a block or `[[` to find a page or local Markdown note. When a reply cites a block, read it inline or open the original in Roam.
 
 **Unofficial integration.** This project is independent of T3 Tools Inc. and Roam Research.
 
@@ -12,11 +12,12 @@ Suppose a block on `[[Venue notes]]` says *Confirm the venue by Friday.* To ask 
 | --- | --- |
 | Type `((confirm the` and select the block | The block text, its page title and source identifiers. The model can answer “Friday.” |
 | Type `[[Ven` and select **Venue notes** | The page title and source identifiers. The deadline stays on the page. |
+| Select **Project outline** labeled **Vault · Studio · Plans/001.md** | The selected Markdown, including frontmatter, with its vault label, title, relative path and source identifiers. |
 | Paste a block reference such as `((abc123XYZ))` | The matching block. If several graphs match, you choose the source. |
 
 A local helper searches your Roam graphs (collections of notes). T3 detects whether each graph uses Roam Desktop or Roam Cloud from the token you paste. You keep your existing T3 desktop and load a matching chat interface. No separate T3 fork or Roam extension is required.
 
-**Before connecting a graph**, decide which projects can search it. New graphs cover **all current and future local projects** by default. Each enabled graph receives search terms as you type. T3 saves cited context with sent and queued messages. Removing access later leaves those copies intact. Use backticks for literal examples.
+**Before connecting a graph**, decide which projects can search it. New graphs cover **all current and future local projects** by default. Without a vault, each enabled graph receives search terms as you type. T3 saves cited context with sent and queued messages. Removing access later leaves those copies intact. Use backticks for literal examples.
 
 ## Before you start
 
@@ -29,7 +30,7 @@ This guide describes the **unreleased** connector in this checkout. [Release 0.1
 
 Use one Codex or Claude Code model in a local project’s main chat. The connector does not support Windows, Intel Macs, other macOS builds of T3, remote clients, phones, side chats or multi-model sends.
 
-You need Node.js 24 or newer, npm, Git, Python 3.11 or newer, internet access and permission to create a read-only token for your graph.
+You need Node.js 24 or newer, npm, Git, Python 3.11 or newer, internet access and, for graph access, permission to create a read-only token.
 
 **Review the source before installation.** A [custom frontend](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md) can read conversations, access connected environments and run commands. The installer downloads upstream source, dependencies and test tools.
 
@@ -88,9 +89,24 @@ In T3, choose **View → Use Custom Frontend…** and select the printed folder,
 | **Cloud** | [API Tokens → New API Token](https://roamdocs.fyi/help/create-api-tokens) | Roam’s servers. Roam can stay closed. Use this for an unencrypted hosted graph. |
 | **Desktop** | Local API Tokens → New Local Token on this computer | [Roam Desktop](https://github.com/Roam-Research/roam-tools). Keep the hosted graph open and unlocked. Use this option for encrypted graphs. Desktop requests stay on this computer and never switch to Cloud. |
 
-**For local-only searches**, exclude all Cloud graphs from the project. Each enabled graph can receive the same search. When a message runs, the selected context goes to your provider. T3 retains queued and sent citations.
+**For local-only searches**, exclude all Cloud graphs from the project. Block searches and bare references can reach every enabled graph. When a message runs, the selected context goes to your provider. T3 retains queued and sent citations.
 
 Use **Replace key** to switch a graph between Cloud and Desktop. Its saved label and project access stay intact until a replacement succeeds. Older entries show **Test connection to identify** until a successful test or replacement. [Connection help](SETUP.md#check-a-connection-without-sending-a-message) covers encrypted graphs, approval failures and **Use a pairing code instead**.
+
+### Cite a local Markdown note
+
+1. Connect this device as in step 1 above. You can use a vault without a graph.
+2. Under **Settings → Roam Research → Markdown vaults**, use **Choose folder** to select a trusted local folder. If you use [Vaults](https://github.com/sweenzor/roam-vaults), choose the same folder directly. T3 cannot discover Roam’s private folder handles.
+3. Open **Project access** beside the folder. Select each local project that may search filenames and headers and read chosen notes. New vaults start with no access.
+4. Type `[[proj`. Choose the **Vault** row to cite the note, or the graph row to cite just the Roam page. The draft chip identifies your source. When you send or queue, T3 reads the chosen file and saves its Markdown. Open a saved citation to read or copy that text.
+
+With a vault enabled, page suggestions start with vaults and confirmed Desktop graphs. **Search other graphs online** sends just the current query to the remaining enabled graphs, including Cloud and unidentified connections. Editing the query, closing the menu or changing connections resets this choice. Block suggestions still search every enabled graph.
+
+**Sending or queuing a bare `[[page]]` outside code sends its title to every enabled graph, including Cloud**, even without an online search or a match. With no graphs, bare references stay literal. A bound graph citation targets its graph. Vault citations and links inside saved Markdown never trigger graph lookups.
+
+Search matches a `.md` filename stem or a frontmatter title in the first 16 KiB, ignoring case. The helper skips hidden entries, symlinks, nested `.gitignore` exclusions and Obsidian’s excluded files. It checks the path and regular file type again before reading the selection. These checks cannot guarantee containment if another process rearranges directories during a read.
+
+A missing, excluded or oversized note leaves the draft in place. Restore access and retry or remove the chip. **Remove** revokes future access and leaves files intact. T3 retains sent and queued copies, even after the file changes or you revoke access. The provider receives the saved copy when the message runs.
 
 ### Change project access
 

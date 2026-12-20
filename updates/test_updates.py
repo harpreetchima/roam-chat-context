@@ -268,7 +268,7 @@ class Changes(unittest.TestCase):
 
     def test_pinned_patches_and_incomplete_tests(self):
         for tag in (s.BASE, s.FIRST):
-            self.assertEqual(len(s.paths(s.patch(tag), 32)), 32)
+            self.assertEqual(len(s.paths(s.patch(tag), 34)), 34)
         with tempfile.TemporaryDirectory() as temp:
             log = Path(temp) / "log"
             log.write_text("PASS complete verification")

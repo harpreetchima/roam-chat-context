@@ -196,3 +196,102 @@ it("does not rebind an old chip when another connection uses the same graph name
   await expect(prepare(scope, linkFor(demo), "codex", true)).rejects.toThrow();
   expect(read).not.toHaveBeenCalled();
 });
+
+const folder = { name: "Studio", id: "12345678-1111-4000-8888-123456789abc", scopes: [scope] };
+const note: RoamHit = {
+  graph: folder.name,
+  graphId: folder.id,
+  kind: "vault",
+  uid: "rv1_" + folder.id + "_" + "a".repeat(43),
+  path: "Planning/001.md",
+  title: "Project [[outline]] ((TEST-0001))",
+  text: "# Plan\n[[Hidden]]",
+};
+const cloud = {
+  id: "cloud",
+  name: "Demo",
+  scopes: [],
+  checked: 1,
+  connection: "cloud" as const,
+  allProjects: { environment: "local", excluded: [] },
+};
+const mixed = { revision: 5, cleanup: 0, graphs: [cloud], folders: [folder] };
+
+it("restores vault chips by ID, deduplicates reads and leaves graph syntax literal without graphs", async () => {
+  applyCatalog({ ...mixed, graphs: [] });
+  const chip = JSON.parse(JSON.stringify(linkFor(note)));
+  expect(chip).toContain("Studio");
+  expect(chip).not.toContain(note.text);
+  expect(references(chip)).toMatchObject([{ kind: "vault", uid: note.uid }]);
+  expect(prepare(scope, "[[Page A]] ((TEST-0001))", "codex", true)).toBeNull();
+  expect(triggerAt("((ab", 4, false)).toBeNull();
+  vi.mocked(read).mockResolvedValue({ hits: [note] });
+  const result = await prepare(scope, chip + " [[Page A]] " + chip, "codex", true);
+  expect(result?.text).toContain("[[Page A]]");
+  expect(result?.records.map(readSnapshot)).toEqual([note]);
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    { id: folder.id, action: "resolve", refs: [{ kind: "vault", uid: note.uid }] },
+    undefined,
+  );
+  expect(fits(result!.text, result!.records)).toBe(true);
+  expect(fits("x".repeat(120001), result!.records)).toBe(false);
+});
+
+it("never resolves vault labels, failures or embedded links in a graph", async () => {
+  applyCatalog(mixed);
+  const chip = linkFor(note);
+  vi.mocked(read)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ hits: [note] });
+  await expect(prepare(scope, chip, "codex", true)).rejects.toThrow();
+  expect((await prepare(scope, chip, "claudeAgent", true))?.records.map(readSnapshot)).toEqual([
+    note,
+  ]);
+  expect(read).toHaveBeenCalledTimes(2);
+  for (const [, request] of read.mock.calls) {
+    expect(request).toEqual({
+      id: folder.id,
+      action: "resolve",
+      refs: [{ kind: "vault", uid: note.uid }],
+    });
+  }
+  expect(() => snapshot(chip, references(chip), [{ ...note, text: '"'.repeat(32000) }])).toThrow();
+  expect(() => prepare(scope, chip, "other", true)).toThrow();
+  applyCatalog({ ...mixed, folders: [] });
+  await expect(prepare(scope, chip, "codex", true)).rejects.toThrow();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(() => references(chip.replace("rv1_", "bad_"))).toThrow();
+});
+
+it("limits page suggestions to local sources but resolves bare titles across enabled graphs", async () => {
+  const data = {
+    ...mixed,
+    graphs: [cloud, { id: "unknown", name: "Legacy", scopes: [scope], checked: 1 }],
+  };
+  applyCatalog(data);
+  vi.mocked(manage).mockResolvedValue(data);
+  vi.mocked(read).mockImplementation(async (_, body) => {
+    const { id, action } = JSON.parse(JSON.stringify(body));
+    if (id === "unknown" && action === "search") throw new Error("offline");
+    return { hits: id === folder.id ? [note] : id === "cloud" ? [page] : [] };
+  });
+  const session = sessionFor(scope)!;
+  const signal = AbortSignal.timeout(4000);
+  expect((await search(session, "page", "proj", signal)).hits).toEqual([note]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect((await search(session, "page", "proj", signal, undefined, true)).failed).toEqual([
+    "Legacy",
+  ]);
+  vi.mocked(read).mockClear();
+  await search(session, "page", "proj2", signal);
+  expect(read).toHaveBeenCalledTimes(1);
+  await prepare(scope, "[[Page A]]", "codex", true);
+  expect(read.mock.calls.slice(1).map(([, req]) => req)).toEqual(
+    ["cloud", "unknown"].map((id) => ({
+      id,
+      action: "resolve",
+      refs: [{ kind: "page", title: "Page A" }],
+    })),
+  );
+});

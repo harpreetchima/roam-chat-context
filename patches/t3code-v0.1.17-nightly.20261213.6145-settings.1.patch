@@ -78,7 +78,7 @@ index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..884f87d9054f0174d65a45a1c0ee3b3c
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbeccdf66852 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a582e58793 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
 @@ -9,6 +9,13 @@ import * as Stream from "effect/Stream";
@@ -95,10 +95,232 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -438,6 +445,279 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -438,6 +445,501 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
++const vault = {
++  id: "12345678-1111-4000-8888-123456789abc",
++  name: "Studio",
++  scopes: [scopeOf(ENVIRONMENT_ID, PROJECT_ID)],
++};
++const note = {
++  kind: "vault",
++  graph: vault.name,
++  path: "Plans/001.md",
++  uid: "rv1_" + vault.id + "_" + "a".repeat(43),
++  title: "Project outline",
++  text: "",
++};
++
++it.each(["page", "vault"])(
++  "Roam selects a %s alongside the same title and queues only its snapshot",
++  async (selection) => {
++    await page.viewport(1400, 900);
++    const history = threadWithHistory("roam-test", 1);
++    const thread = {
++      ...history,
++      runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }],
++    };
++    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      followUpBehavior: "queue",
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
++    );
++    await router.load();
++    using _bridge = stubGlobal("desktopBridge", {
++      getLocalEnvironmentEnabled: () => true,
++      getLocalEnvironmentBootstraps: () => [],
++      getWindowZoomFactor: () => 1,
++      onQuitShortcut: () => () => {},
++      onMenuAction: () => () => {},
++      onNotificationBadgeClear: () => () => {},
++      onTrackpadScrollBegin: () => () => {},
++      onTrackpadScrollEnd: () => () => {},
++    });
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
++
++    const catalog = {
++      revision: 10,
++      cleanup: 0,
++      folders: [vault],
++      graphs: [
++        {
++          id: "demo",
++          name: "Demo",
++          connection: "desktop" as const,
++          scopes: vault.scopes,
++          checked: 1,
++        },
++        {
++          id: "other",
++          name: "Other",
++          connection: "cloud" as const,
++          scopes: [],
++          checked: 1,
++          allProjects: { environment: ENVIRONMENT_ID, excluded: [] },
++        },
++      ],
++    };
++    applyCatalog(catalog);
++    const online: string[] = [];
++    const reads: object[] = [];
++    let body = "## Original plan\nMeet on Friday. [[Secret]]";
++    vi.mocked(readGraph).mockImplementation(async (_, request) => {
++      const { id, action, fragment } = JSON.parse(JSON.stringify(request));
++      const graph = {
++        kind: "page",
++        graph: id === "demo" ? "Demo" : "Other",
++        uid: "DEMO-PG01",
++        title: note.title,
++        text: "",
++      };
++      if (action === "resolve") {
++        reads.push(request);
++        return { hits: [id === vault.id ? { ...note, text: body } : graph] };
++      }
++      if (id === "other") online.push(fragment);
++      if (fragment !== "proj" && id !== "other") return { hits: [] };
++      return {
++        hits:
++          id === vault.id
++            ? [note, { ...note, path: "Other.md", uid: note.uid.slice(0, -1) + "b" }]
++            : [graph],
++      };
++    });
++    try {
++      const editor = page.getByTestId("composer-editor");
++      await userEvent.click(editor);
++      if (selection === "page") {
++        await insertText("Read [[pr");
++        await expect.element(page.getByText("No local matches.")).toBeVisible();
++        await userEvent.keyboard("{Tab}");
++        expect(online).toEqual([]);
++        await userEvent.keyboard("{ArrowDown}{Enter}");
++        await vi.waitFor(() => expect(online).toEqual(["pr"]));
++        await insertText("o");
++        await expect.element(page.getByText("No local matches.")).toBeVisible();
++        await userEvent.keyboard("{ArrowDown}{Enter}");
++        await vi.waitFor(() => expect(online).toEqual(["pr", "pro"]));
++        applyCatalog({ ...catalog, revision: 11 });
++        await expect.element(page.getByText("No local matches.")).toBeVisible();
++        await userEvent.keyboard("{ArrowDown}{Enter}");
++        await vi.waitFor(() => expect(online).toEqual(["pr", "pro", "pro"]));
++        await userEvent.keyboard("{Escape}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}");
++        await insertText("[[pro");
++        await expect.element(page.getByText("No local matches.")).toBeVisible();
++        await insertText("j");
++      } else await insertText("[[proj");
++      const local = page.getByText("Vault · Studio · Plans/001.md", { exact: true }).first();
++      await expect.element(local).toBeVisible();
++      const graph = page.getByText("Demo", { exact: true }).first();
++      await expect.element(graph).toBeVisible();
++      expect(online).toEqual(selection === "page" ? ["pr", "pro", "pro"] : []);
++      await userEvent.click(selection === "page" ? graph : local);
++      const prompt = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id));
++      await vi.waitFor(() => expect(prompt()).toContain("t3-context://v1/roam-" + selection));
++      expect(prompt()).not.toContain(body);
++      expect(reads).toEqual([]);
++      await userEvent.keyboard("{Enter}");
++      const command = () => dispatchedCommands().find((c) => c.type === "message.dispatch");
++      await vi.waitFor(() =>
++        expect(command()).toMatchObject({
++          dispatchMode: { type: "queue_after_active" },
++          context: {
++            records: [
++              {
++                kind: "roam-" + selection,
++                payload:
++                  selection === "page" ? { graph: "Demo", text: "" } : { ...note, text: body },
++              },
++            ],
++          },
++        }),
++      );
++      body = "Changed";
++      expect(reads).toEqual([
++        {
++          action: "resolve",
++          id: selection === "page" ? "demo" : vault.id,
++          refs: [{ kind: selection, uid: selection === "page" ? "DEMO-PG01" : note.uid }],
++        },
++      ]);
++      if (selection === "vault") expect(JSON.stringify(command())).toContain("Original plan");
++    } finally {
++      applyCatalog({ graphs: [], revision: 11, cleanup: 0 });
++      vi.mocked(readGraph).mockReset();
++    }
++  },
++);
++
++it("Roam vault chooser cancels, grants a project and removes access", async () => {
++  await page.viewport(1400, 900);
++  const thread = threadWithHistory("roam-test", 1);
++  const pickFolder = vi.fn().mockResolvedValueOnce(null).mockResolvedValue("/fixture/Studio");
++  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
++  );
++  await router.load();
++  using _bridge = stubGlobal("desktopBridge", {
++    pickFolder,
++    getLocalEnvironmentEnabled: () => true,
++    getLocalEnvironmentBootstraps: () => [],
++    getWindowZoomFactor: () => 1,
++    onQuitShortcut: () => () => {},
++    onMenuAction: () => () => {},
++    onNotificationBadgeClear: () => () => {},
++    onTrackpadScrollBegin: () => () => {},
++    onTrackpadScrollEnd: () => () => {},
++  });
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
++
++  let folders: (typeof vault)[] = [];
++  vi.mocked(manageGraph).mockImplementation(async (request) => {
++    const { action, scope, enabled, root } = JSON.parse(JSON.stringify(request));
++    if (action === "folder" && root === "/fixture/Studio") folders = [{ ...vault, scopes: [] }];
++    if (action === "grant" && enabled) folders = [{ ...vault, scopes: [scope] }];
++    if (action === "remove") folders = [];
++    return { graphs: [], revision: 15, cleanup: 0, folders };
++  });
++  await router.navigate({ to: "/settings/roam" });
++  const click = async (name: string) => {
++    const button = page.getByRole("button", { name, exact: true }).last();
++    await expect.element(button).toBeEnabled();
++    (button.element() as HTMLButtonElement).focus();
++    await userEvent.keyboard("{Enter}");
++  };
++  await click("Choose folder");
++  expect(folders).toEqual([]);
++  await click("Choose folder");
++  await expect.element(page.getByText("No projects selected")).toBeVisible();
++  await click("Project access");
++  const grant = page.getByRole("checkbox", { name: /render/ });
++  await expect.element(grant).toBeEnabled();
++  expect(page.getByText("All local projects by default").query()).toBeNull();
++  (grant.element() as HTMLElement).focus();
++  await userEvent.keyboard(" ");
++  await vi.waitFor(() => expect(folders).toEqual([vault]));
++  await click("Done");
++  await click("Remove");
++  await click("Cancel");
++  expect(folders).toEqual([vault]);
++  await click("Remove");
++  await click("Remove");
++  await vi.waitFor(() => expect(folders).toEqual([]));
++  vi.mocked(manageGraph).mockReset();
++});
++
 +it("Roam restores project access, selects a block in the second graph and sends only the selected context", async () => {
 +  const thread = threadWithHistory("roam-test", 1);
 +  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
@@ -375,8 +597,35 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
  it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
    const thread = threadWithHistory("rejected-send", 1);
    using _environment = installFakeEnvironment([thread], {
+diff --git c/apps/web/src/components/ChatView.logic.ts w/apps/web/src/components/ChatView.logic.ts
+index 0e7f82fb7105c123766b29d11c1c150496f4c513..073a2c9f69627da6c159919bfb14de1ad0eb3c74 100644
+--- c/apps/web/src/components/ChatView.logic.ts
++++ w/apps/web/src/components/ChatView.logic.ts
+@@ -1,6 +1,10 @@
+ import { toServerClock } from "@t3tools/client-runtime/clock";
+ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
++import { vaultId } from "../roam/references";
++import {
++  collectComposerContextReferences,
++  replaceComposerContextReferences,
++} from "@t3tools/shared/composerContextReferences";
+ import { msg, plural, part } from "gt-react";
+ import { m, type MessageResolver } from "../i18n/messages";
+ import {
+@@ -827,6 +831,10 @@ export function deriveComposerSendState(options: {
+     expiredTerminalContextCount,
+     hasSendableContent:
+       trimmedPrompt.length > 0 ||
++      (options.prompt.includes("t3-context://v1/roam-vault/") &&
++        collectComposerContextReferences(options.prompt).some(
++          (ref) => ref.kind === "roam-vault" && vaultId(ref.contextId),
++        )) ||
+       options.imageCount > 0 ||
+       (options.existingAttachmentCount ?? 0) > 0 ||
+       sendableTerminalContexts.length > 0 ||
 diff --git c/apps/web/src/components/chat/ChatComposer.tsx w/apps/web/src/components/chat/ChatComposer.tsx
-index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc4ad5dd31 100644
+index a5bd88ad88695f2197a1095ab510aae09679edd8..90541c1cf3352b781a18458f970d5e34f990490c 100644
 --- c/apps/web/src/components/chat/ChatComposer.tsx
 +++ w/apps/web/src/components/chat/ChatComposer.tsx
 @@ -14,6 +14,9 @@ import {
@@ -412,7 +661,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
    const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
 +  const detectComposerTrigger = (text: string, cursor: number) =>
 +    (roam.session && !activePendingProgress && multipleModelSelections === null
-+      ? triggerAt(text, cursor)
++      ? triggerAt(text, cursor, roam.session.graphs.length > 0)
 +      : null) ?? detectStandardTrigger(text, cursor);
    const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
    const isEditingQueuedMessage = editingQueuedAttachments !== null;
@@ -434,7 +683,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
      environmentId,
      linkedEnvironments,
      gitCwd,
-@@ -1463,15 +1469,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1463,16 +1469,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
    });
  
@@ -447,12 +696,13 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
    const composerMenuSearchKey = composerTrigger
      ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
      : null;
+-  const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
 +  const initialRoamItem =
 +    roamMenu?.first &&
 +    (composerHighlightedSearchKey !== composerMenuSearchKey || !composerHighlightedItemId)
 +      ? roamMenu.first
 +      : null;
-   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
++  const resolvedItemId = resolveComposerMenuActiveItemId({
      items: composerMenuItems,
 -    highlightedItemId: composerHighlightedItemId,
 +    highlightedItemId: initialRoamItem ?? composerHighlightedItemId,
@@ -460,13 +710,21 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
 -    highlightedSearchKey: composerHighlightedSearchKey,
 +    highlightedSearchKey: initialRoamItem ? composerMenuSearchKey : composerHighlightedSearchKey,
    });
++  // A lone online action needs explicit navigation, even when the host defaults to row one.
++  const activeComposerMenuItemId =
++    composerMenuItems[0]?.type === "roam-online" &&
++    (composerHighlightedItemId !== resolvedItemId ||
++      composerHighlightedSearchKey !== composerMenuSearchKey)
++      ? null
++      : resolvedItemId;
    const activeComposerMenuItem =
      composerMenuItems.find((item) => item.id === activeComposerMenuItemId) ?? null;
-@@ -2463,6 +2479,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+ 
+@@ -2463,6 +2486,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      });
      const { snapshot, trigger } = resolveActiveComposerTrigger();
      if (!trigger) return;
-+    if (item.type === "roam") {
++    if (item.type === "roam" || item.type === "roam-online") {
 +      if (
 +        !roam.session ||
 +        !composerMenuItemsRef.current.includes(item) ||
@@ -476,6 +734,11 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
 +        trigger.query !== composerTrigger.query
 +      )
 +        return;
++      if (item.type === "roam-online") {
++        setComposerHighlightedItemId(null);
++        roamMenu?.activateOnline();
++        return;
++      }
 +      rememberSelection(roam.session, item.reference, item.label);
 +      const close = trigger.kind === "roam-block" ? "))" : "]]";
 +      const end = trigger.rangeEnd + (snapshot.value.startsWith(close, trigger.rangeEnd) ? 2 : 0);
@@ -492,15 +755,28 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
      if (item.type === "path") {
        if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
        const replacement = `${serializeComposerFileLink(item.path)} `;
-@@ -4720,6 +4759,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3051,7 +3102,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       setComposerHighlightedItemId,
+       dismissComposerTrigger,
+       nudgeComposerMenuHighlight,
+-      onSelectComposerItem,
++      onSelectComposerItem: (item) => {
++        if (item.type !== "roam-online" || activeComposerMenuItemRef.current === item)
++          onSelectComposerItem(item);
++      },
+       resolveActiveComposerTrigger,
+       readComposerSnapshot,
+       applyPromptReplacement,
+@@ -4720,6 +4774,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                    isLoading={isComposerMenuLoading}
                    triggerKind={composerTriggerKind}
                    emptyStateText={composerMenuEmptyState}
++                  mixed={roamMenu?.mixed}
 +                  warning={roamMenu?.warning}
                    activeItemId={activeComposerMenuItem?.id ?? null}
                    onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                    onSelect={onSelectComposerItemStable}
-@@ -4767,102 +4807,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4767,102 +4823,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                  {/* The draft keeps its place and height under the level row; only its text hides.
                      Opacity, not visibility: a hidden editor hands a thread switch's focus to Attach. */}
                  <div className={cn(dictationCoversDraft && "opacity-0")}>
@@ -700,7 +976,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
                  </div>
                  {showMobilePendingAnswerActions ? (
                    <div
-@@ -5007,6 +5049,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5007,6 +5065,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    return (
      <>
        {composerForm}
@@ -709,29 +985,34 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
          <Suspense fallback={null}>
            <LazyComposerAddProviderDialog
 diff --git c/apps/web/src/components/chat/ComposerCommandMenu.tsx w/apps/web/src/components/chat/ComposerCommandMenu.tsx
-index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..b2c77e93c1bdad4785f88305576cac51dc99f425 100644
+index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce37ff0f59a 100644
 --- c/apps/web/src/components/chat/ComposerCommandMenu.tsx
 +++ w/apps/web/src/components/chat/ComposerCommandMenu.tsx
-@@ -40,6 +40,7 @@ import { ComposerBanner } from "./ComposerBanner";
+@@ -40,6 +40,8 @@ import { ComposerBanner } from "./ComposerBanner";
  import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
  
  export type ComposerCommandItem =
++  | { id: string; type: "roam-online"; label: string; description: string }
 +  | { id: string; type: "roam"; label: string; description: string; reference: string }
    | {
        id: string;
        type: "path";
-@@ -123,6 +124,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+@@ -123,6 +125,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
    isLoading: boolean;
    triggerKind: ComposerTriggerKind | null;
    emptyStateText?: string;
 +  warning?: string | undefined;
++  mixed?: boolean | undefined;
    activeItemId: string | null;
    onHighlightedItemChange: (itemId: string | null) => void;
    onSelect: (item: ComposerCommandItem) => void;
-@@ -235,6 +237,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+@@ -235,11 +239,23 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
            setDescriptionDismissed(true);
          }}
        >
++        {props.mixed ? (
++          <div className="px-4 py-1 text-xs font-medium">{m(msg("Pages and notes"))}</div>
++        ) : null}
 +        {props.warning ? (
 +          <p role="status" className="text-muted-foreground px-4 py-1 text-xs">
 +            {props.warning}
@@ -740,7 +1021,33 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..b2c77e93c1bdad4785f88305576cac51
          {props.items.length > 0 ? (
            <CommandList
              id={props.listId}
-@@ -340,6 +347,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+             aria-label={
+-              props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
++              props.mixed
++                ? m(msg("Pages and notes"))
++                : props.triggerKind
++                  ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind])
++                  : undefined
+             }
+             className="min-h-0 scroll-pb-6"
+             scrollAreaClassName="max-h-72"
+@@ -250,6 +266,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+                   key={item.id}
+                   optionId={composerSuggestionOptionId(props.listId, item.id)}
+                   item={item}
++                  mixed={props.mixed}
+                   triggerKind={props.triggerKind}
+                   resolvedTheme={props.resolvedTheme}
+                   isActive={props.activeItemId === item.id}
+@@ -290,6 +307,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+   triggerKind: ComposerTriggerKind | null;
+   resolvedTheme: "light" | "dark";
+   isActive: boolean;
++  mixed?: boolean | undefined;
+   descriptionDismissed: boolean;
+   onDescriptionDismissedChange: (dismissed: boolean) => void;
+   onPointerHighlight: (itemId: string) => void;
+@@ -340,6 +358,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
          props.onSelect(props.item);
        }}
      >
@@ -748,7 +1055,30 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..b2c77e93c1bdad4785f88305576cac51
        {props.item.type === "path" ? (
          <PierreEntryIcon
            pathValue={props.item.path}
-@@ -416,6 +424,8 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
+@@ -374,8 +393,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+           className={cn("size-4 shrink-0", pullRequestPresentation.toneClassName)}
+         />
+       ) : null}
+-      <span className="flex min-w-0 flex-1 items-center gap-2">
+-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
++      <span
++        className={
++          props.mixed
++            ? "flex min-w-0 flex-1 flex-col items-stretch gap-0.5"
++            : "flex min-w-0 flex-1 items-center gap-2"
++        }
++      >
++        <span
++          className={
++            props.mixed
++              ? "truncate text-left font-sans text-xs font-medium"
++              : "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium"
++          }
++        >
+           {isSlashSkill ? (
+             <>
+               <span className="text-secondary-label">/skill:</span>
+@@ -416,6 +447,8 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
  }
  
  const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
@@ -863,7 +1193,7 @@ index 08f0e6196d1114299a3295cbfff22719216226b0..2ecb9a60820406c30d8b5066d8460c56
      if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
        return null;
 diff --git c/apps/web/src/components/chat/useComposerSend.ts w/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..abbc4d8a95d9752c7038f3b5407c01085af2b40a 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..b8b5712743543b40947b649c1b7e7394f8311390 100644
 --- c/apps/web/src/components/chat/useComposerSend.ts
 +++ w/apps/web/src/components/chat/useComposerSend.ts
 @@ -1,3 +1,5 @@
@@ -880,7 +1210,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..abbc4d8a95d9752c7038f3b5407c0108
      if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
 +      if (
 +        promptAtSend.includes("t3-context://v1/roam-") ||
-+        (sessionFor(roamScope) && bareReferences(promptAtSend).length)
++        (sessionFor(roamScope)?.graphs.length && bareReferences(promptAtSend).length)
 +      ) {
 +        setThreadError(
 +          activeThread.id,
@@ -934,7 +1264,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..abbc4d8a95d9752c7038f3b5407c0108
 +        activeThread.id,
 +        m(
 +          msg(
-+            "Could not attach Roam sources. Check your graphs and connection, use one Codex or Claude model, or remove the references.",
++            "Could not attach Roam sources. Check graph or vault access and retry with one Codex or Claude model, or remove the references.",
 +          ),
 +        ),
 +      );
@@ -1005,6 +1335,57 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..abbc4d8a95d9752c7038f3b5407c0108
      if (
        isCurrentRouteThread() &&
        composerRef.current?.validateProviderInput(outgoingMessageText) === false
+diff --git c/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx w/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
+index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..f69a2040c4ac12fff7608be02895e0d80bae3333 100644
+--- c/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
++++ w/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
+@@ -1,3 +1,4 @@
++import { linkFor, references, snapshot } from "../../roam/references";
+ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+ import {
+@@ -494,6 +495,41 @@ describe("useQueuedRunEdit", () => {
+     },
+   );
+ 
++  it("replaces the saved vault body when a queued citation is edited", async () => {
++    const { hook } = setup();
++    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
++    const messageId = MessageId.make("message-1");
++    const graphId = "12345678-1111-4000-8888-123456789abc";
++    const note = {
++      graphId,
++      graph: "Studio",
++      path: "001.md",
++      uid: "rv1_" + graphId + "_" + "a".repeat(43),
++      kind: "vault" as const,
++      title: "Outline",
++      text: "First version",
++    };
++    const text = linkFor(note);
++    const original = snapshot(text, references(text), [note]);
++    const messages = [{ id: messageId, text, context: { version: 1, records: original.records } }];
++    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
++    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
++    const prompt = promptOf(requireHook(hook).draftTarget);
++    expect(prompt).toContain(note.uid);
++    const updated = snapshot(prompt, references(prompt), [{ ...note, text: "Second version" }]);
++    await requireHook(hook).saveEdit(
++      { ...savedContent(updated.text), roamRecords: updated.records },
++      () => {},
++    );
++    expect(mocks.editQueuedRun).toHaveBeenCalledWith(
++      expect.objectContaining({
++        input: expect.objectContaining({
++          edit: expect.objectContaining({ context: { version: 1, records: updated.records } }),
++        }),
++      }),
++    );
++  });
++
+   it("saves only the thread mentions and attachments still in the edited message", async () => {
+     const { hook } = setup();
+     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
 diff --git c/apps/web/src/components/chat/useQueuedRunEdit.ts w/apps/web/src/components/chat/useQueuedRunEdit.ts
 index 5a2dba344173f9eafd4b5ded1b3e41a2655011bb..bf8ac8082473e51d831aeed8d62b3bd626152bda 100644
 --- c/apps/web/src/components/chat/useQueuedRunEdit.ts
@@ -1050,7 +1431,7 @@ index 5a2dba344173f9eafd4b5ded1b3e41a2655011bb..bf8ac8082473e51d831aeed8d62b3bd6
        environmentId,
        input: {
 diff --git c/apps/web/src/components/composerContextPresentation.tsx w/apps/web/src/components/composerContextPresentation.tsx
-index f7880934beeafb9afb784b87cda75c67d8bcb938..5a6d94624931f85488583bf767f4d059faaadee5 100644
+index f7880934beeafb9afb784b87cda75c67d8bcb938..996d53cad5e148fb15a076c6abd015528c6ef908 100644
 --- c/apps/web/src/components/composerContextPresentation.tsx
 +++ w/apps/web/src/components/composerContextPresentation.tsx
 @@ -58,6 +58,10 @@ import {
@@ -1058,16 +1439,25 @@ index f7880934beeafb9afb784b87cda75c67d8bcb938..5a6d94624931f85488583bf767f4d059
    type ContextPresentationCapability,
  } from "./contextPresentationRegistry";
 +import { RoamDraft, draftLabel } from "../roam/draft";
-+import { identity, roamKind } from "../roam/references";
++import { identity, roamKind, vaultId } from "../roam/references";
 +import { ContextChipShell as RoamChipShell } from "./contextChipParts";
 +import { BookOpenIcon } from "lucide-react";
  import type { ContextChipKind } from "./ContextChip";
  import {
    ContextChipPopover,
-@@ -678,6 +682,20 @@ export function ComposerContextReferenceChip(props: {
+@@ -678,6 +682,29 @@ export function ComposerContextReferenceChip(props: {
    label: string;
  }): ReactElement {
    const records = use(ComposerContextRecordsContext);
++  if (props.kind === "roam-vault" && vaultId(props.contextId))
++    return (
++      <RoamChipShell
++        kind="mention"
++        icon={<BookOpenIcon />}
++        label={props.label}
++        tooltip={props.label}
++      />
++    );
 +  const roam = roamKind(props.kind) ? identity(props.contextId) : null;
 +  if (roam)
 +    return (
@@ -1293,10 +1683,10 @@ index 946a14eccb04bdf9d3e7c3842137c407fdb2f9d9..d210a9542eafb6eb591d4aa52bd238b3
  export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
  
 diff --git c/apps/web/src/i18n/translations/de.json w/apps/web/src/i18n/translations/de.json
-index 252d558cc470ac75105683a62620a73e1d216ad6..193c5739b8b20f15211218b0565169260535a3b1 100644
+index 252d558cc470ac75105683a62620a73e1d216ad6..45019779ab6a39198ca0e233b60fd42f71725357 100644
 --- c/apps/web/src/i18n/translations/de.json
 +++ w/apps/web/src/i18n/translations/de.json
-@@ -23511,5 +23511,75 @@
+@@ -23511,5 +23511,86 @@
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
@@ -1315,7 +1705,6 @@ index 252d558cc470ac75105683a62620a73e1d216ad6..193c5739b8b20f15211218b056516926
 +  "8a786d7b8908e129": "Gib mindestens zwei Zeichen für die Roam-Suche ein.",
 +  "f5c683d7504a3acc": "Keine Ergebnisse in Roam.",
 +  "e98121445618e6f1": "Aktuell in Roam",
-+  "02462f2e83d5870d": "Roam-Quellen konnten nicht hinzugefügt werden. Prüfe Graphen und Verbindung, wähle ein einzelnes Codex- oder Claude-Modell oder entferne die Verweise.",
 +  "8c22e90a532de5c5": "Die Nachricht überschreitet das Kontextlimit. Entferne einige Verweise und versuche es erneut.",
 +  "41b9b385d3cdee79": "Roam-Quelle auswählen",
 +  "298ff7a5cf4e2568": "Nicht verfügbar",
@@ -1371,13 +1760,25 @@ index 252d558cc470ac75105683a62620a73e1d216ad6..193c5739b8b20f15211218b056516926
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Dieses Gerät verbinden",
 +  "c4018a2d94ce5905": "API-Token",
-+  "cab0190cdb1719fb": "Alle aktivierten Graphen erhalten die Suchbegriffe. T3 speichert Zitate aus vorgemerkten und gesendeten Nachrichten."
++  "042b498c58dc4402": "Tresor",
++  "66a6e94a5798cd40": "Weitere Graphen online durchsuchen nach",
++  "199c286316d20c32": "Seiten und Notizen",
++  "37874a526f5d802f": "Keine lokalen Treffer.",
++  "aa4322173225286b": "Roam-Quellen konnten nicht angehängt werden. Prüfe den Zugriff auf Graph oder Tresor und versuche es mit einem Codex- oder Claude-Modell erneut oder entferne die Verweise.",
++  "80fda3cb29dcf879": "Tresor bereits hinzugefügt.",
++  "986a4b5f72dbdad5": "Wähle einen lesbaren Ordner.",
++  "7299e21472c048ce": "Keine passenden Projekte",
++  "fac145d33435edfd": "Dateien und gespeicherte Zitate bleiben erhalten.",
++  "305d3d683084c3e1": "Wähle lokale Projekte, die diesen Tresor lesen dürfen.",
++  "7c0b4a6095ee28e4": "Markdown-Tresore",
++  "449c4401eaa3fa0b": "Wähle einen vertrauenswürdigen Ordner. Ausgewählte Projekte können Notiztitel durchsuchen. T3 speichert zitiertes Markdown beim Senden oder Einreihen.",
++  "45122d96ef1be93b": "Aktivierte Graphen erhalten beim Senden oder Einreihen direkt eingegebene Seitentitel."
  }
 diff --git c/apps/web/src/i18n/translations/en.json w/apps/web/src/i18n/translations/en.json
-index f5f51536d8adc5145d0570154d1c7336c37be2cc..883a25075be63a3e54d85016770fe9a23aae3da0 100644
+index f5f51536d8adc5145d0570154d1c7336c37be2cc..5ed17e50606309528905492016ca687a2fbd69d7 100644
 --- c/apps/web/src/i18n/translations/en.json
 +++ w/apps/web/src/i18n/translations/en.json
-@@ -23140,5 +23140,75 @@
+@@ -23140,5 +23140,86 @@
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
@@ -1396,7 +1797,6 @@ index f5f51536d8adc5145d0570154d1c7336c37be2cc..883a25075be63a3e54d85016770fe9a2
 +  "8a786d7b8908e129": "Type at least two characters to search Roam.",
 +  "f5c683d7504a3acc": "No Roam results.",
 +  "e98121445618e6f1": "Current in Roam",
-+  "02462f2e83d5870d": "Could not attach Roam sources. Check your graphs and connection, use one Codex or Claude model, or remove the references.",
 +  "8c22e90a532de5c5": "This message exceeds the context limit. Remove some references and try again.",
 +  "41b9b385d3cdee79": "Choose a Roam source",
 +  "298ff7a5cf4e2568": "Unavailable",
@@ -1452,13 +1852,25 @@ index f5f51536d8adc5145d0570154d1c7336c37be2cc..883a25075be63a3e54d85016770fe9a2
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Connect this device",
 +  "c4018a2d94ce5905": "API token",
-+  "cab0190cdb1719fb": "All enabled graphs receive search terms. T3 retains queued and sent citations."
++  "042b498c58dc4402": "Vault",
++  "66a6e94a5798cd40": "Search other graphs online for",
++  "199c286316d20c32": "Pages and notes",
++  "37874a526f5d802f": "No local matches.",
++  "aa4322173225286b": "Could not attach Roam sources. Check graph or vault access and retry with one Codex or Claude model, or remove the references.",
++  "80fda3cb29dcf879": "Vault already added.",
++  "986a4b5f72dbdad5": "Choose a readable folder.",
++  "7299e21472c048ce": "No matching projects",
++  "fac145d33435edfd": "Files and saved citations will remain.",
++  "305d3d683084c3e1": "Select local projects that can read this vault.",
++  "7c0b4a6095ee28e4": "Markdown vaults",
++  "449c4401eaa3fa0b": "Choose a trusted folder. Selected projects can search note titles. T3 saves cited Markdown when you send or queue.",
++  "45122d96ef1be93b": "Enabled graphs receive bare page titles when you send or queue."
  }
 diff --git c/apps/web/src/i18n/translations/es.json w/apps/web/src/i18n/translations/es.json
-index 2711151b514eab663632984707343cc399da88ef..7233318af6ccf7fa5e2234685fbdb486b5fd7197 100644
+index 2711151b514eab663632984707343cc399da88ef..a87d53a8e73c1038821e8370b7290ab02e5e428a 100644
 --- c/apps/web/src/i18n/translations/es.json
 +++ w/apps/web/src/i18n/translations/es.json
-@@ -23440,5 +23440,75 @@
+@@ -23440,5 +23440,86 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
@@ -1477,7 +1889,6 @@ index 2711151b514eab663632984707343cc399da88ef..7233318af6ccf7fa5e2234685fbdb486
 +  "8a786d7b8908e129": "Escribe al menos dos caracteres para buscar en Roam.",
 +  "f5c683d7504a3acc": "Sin resultados en Roam.",
 +  "e98121445618e6f1": "Actual en Roam",
-+  "02462f2e83d5870d": "No se pudieron adjuntar las fuentes de Roam. Revisa los grafos y la conexión, usa un solo modelo de Codex o Claude o quita las referencias.",
 +  "8c22e90a532de5c5": "El mensaje supera el límite de contexto. Quita algunas referencias e inténtalo de nuevo.",
 +  "41b9b385d3cdee79": "Elige una fuente de Roam",
 +  "298ff7a5cf4e2568": "No disponible",
@@ -1533,13 +1944,25 @@ index 2711151b514eab663632984707343cc399da88ef..7233318af6ccf7fa5e2234685fbdb486
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Conectar este dispositivo",
 +  "c4018a2d94ce5905": "Token de API",
-+  "cab0190cdb1719fb": "Todos los grafos habilitados reciben los términos de búsqueda. T3 conserva las citas en cola y enviadas."
++  "042b498c58dc4402": "Bóveda",
++  "66a6e94a5798cd40": "Buscar en otros grafos en línea",
++  "199c286316d20c32": "Páginas y notas",
++  "37874a526f5d802f": "Sin coincidencias locales.",
++  "aa4322173225286b": "No se pudieron adjuntar las fuentes de Roam. Comprueba el acceso al grafo o la bóveda y vuelve a intentarlo con un solo modelo de Codex o Claude, o elimina las referencias.",
++  "80fda3cb29dcf879": "Ya se añadió la bóveda.",
++  "986a4b5f72dbdad5": "Elige una carpeta que se pueda leer.",
++  "7299e21472c048ce": "No hay proyectos coincidentes",
++  "fac145d33435edfd": "Se conservarán los archivos y las citas guardadas.",
++  "305d3d683084c3e1": "Selecciona los proyectos locales que podrán leer esta bóveda.",
++  "7c0b4a6095ee28e4": "Bóvedas de Markdown",
++  "449c4401eaa3fa0b": "Elige una carpeta de confianza. Los proyectos seleccionados pueden buscar títulos de notas. T3 guarda el Markdown citado al enviar o poner en cola.",
++  "45122d96ef1be93b": "Los grafos habilitados reciben los títulos de página escritos directamente al enviar o poner en cola."
  }
 diff --git c/apps/web/src/i18n/translations/fr.json w/apps/web/src/i18n/translations/fr.json
-index f571288b06ede5f51def7fa3c031e244dd585716..5c05bed83e93173326cecc19cfbd24a9ee0d73ab 100644
+index f571288b06ede5f51def7fa3c031e244dd585716..4e78ecb364ec9e40b3027d01736bf7a1c8348580 100644
 --- c/apps/web/src/i18n/translations/fr.json
 +++ w/apps/web/src/i18n/translations/fr.json
-@@ -23548,5 +23548,75 @@
+@@ -23548,5 +23548,86 @@
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
    "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
@@ -1558,7 +1981,6 @@ index f571288b06ede5f51def7fa3c031e244dd585716..5c05bed83e93173326cecc19cfbd24a9
 +  "8a786d7b8908e129": "Saisissez au moins deux caractères pour chercher dans Roam.",
 +  "f5c683d7504a3acc": "Aucun résultat dans Roam.",
 +  "e98121445618e6f1": "Version actuelle dans Roam",
-+  "02462f2e83d5870d": "Impossible de joindre les sources Roam. Vérifiez vos graphes et votre connexion, utilisez un seul modèle Codex ou Claude, ou retirez les références.",
 +  "8c22e90a532de5c5": "Le message dépasse la limite de contexte. Retirez quelques références et réessayez.",
 +  "41b9b385d3cdee79": "Choisir une source Roam",
 +  "298ff7a5cf4e2568": "Indisponible",
@@ -1614,13 +2036,25 @@ index f571288b06ede5f51def7fa3c031e244dd585716..5c05bed83e93173326cecc19cfbd24a9
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Connecter cet appareil",
 +  "c4018a2d94ce5905": "Jeton d’API",
-+  "cab0190cdb1719fb": "Tous les graphes activés reçoivent les termes recherchés. T3 conserve les citations en attente et envoyées."
++  "042b498c58dc4402": "Coffre",
++  "66a6e94a5798cd40": "Rechercher en ligne dans les autres graphes",
++  "199c286316d20c32": "Pages et notes",
++  "37874a526f5d802f": "Aucun résultat local.",
++  "aa4322173225286b": "Impossible de joindre les sources Roam. Vérifiez l’accès au graphe ou au coffre et réessayez avec un seul modèle Codex ou Claude, ou supprimez les références.",
++  "80fda3cb29dcf879": "Coffre déjà ajouté.",
++  "986a4b5f72dbdad5": "Choisissez un dossier accessible en lecture.",
++  "7299e21472c048ce": "Aucun projet correspondant",
++  "fac145d33435edfd": "Les fichiers et citations enregistrées seront conservés.",
++  "305d3d683084c3e1": "Sélectionnez les projets locaux autorisés à lire ce coffre.",
++  "7c0b4a6095ee28e4": "Coffres Markdown",
++  "449c4401eaa3fa0b": "Choisissez un dossier de confiance. Les projets sélectionnés peuvent rechercher des titres de notes. T3 enregistre le Markdown cité lors de l’envoi ou de la mise en file.",
++  "45122d96ef1be93b": "Les graphes activés reçoivent les titres de pages saisis directement lors de l’envoi ou de la mise en file."
  }
 diff --git c/apps/web/src/i18n/translations/ja.json w/apps/web/src/i18n/translations/ja.json
-index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..b4cd83147329daceaaa2a40815b413c16e88f02e 100644
+index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..686115b9466d7584e6a886eeb4fae4c7ba5367d9 100644
 --- c/apps/web/src/i18n/translations/ja.json
 +++ w/apps/web/src/i18n/translations/ja.json
-@@ -22401,5 +22401,75 @@
+@@ -22401,5 +22401,86 @@
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
    "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
@@ -1639,7 +2073,6 @@ index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..b4cd83147329daceaaa2a40815b413c1
 +  "8a786d7b8908e129": "Roam を検索するには 2 文字以上入力してください。",
 +  "f5c683d7504a3acc": "Roam に該当する項目はありません。",
 +  "e98121445618e6f1": "Roam の現在の内容",
-+  "02462f2e83d5870d": "Roam の資料を添付できませんでした。グラフと接続を確認し、Codex または Claude のモデルを 1 つ選択するか、参照を削除してください。",
 +  "8c22e90a532de5c5": "メッセージがコンテキストの上限を超えています。参照を減らして再試行してください。",
 +  "41b9b385d3cdee79": "Roam の参照元を選択",
 +  "298ff7a5cf4e2568": "利用不可",
@@ -1695,13 +2128,25 @@ index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..b4cd83147329daceaaa2a40815b413c1
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "このデバイスを接続",
 +  "c4018a2d94ce5905": "API トークン",
-+  "cab0190cdb1719fb": "有効な全グラフに検索語が送られます。T3 は送信待ちと送信済みの引用を保存します。"
++  "042b498c58dc4402": "保管庫",
++  "66a6e94a5798cd40": "他のグラフをオンラインで検索",
++  "199c286316d20c32": "ページとノート",
++  "37874a526f5d802f": "ローカルに一致する項目はありません。",
++  "aa4322173225286b": "Roam のソースを添付できませんでした。グラフまたは保管庫へのアクセスを確認し、Codex または Claude のモデルを 1 つ選んで再試行するか、参照を削除してください。",
++  "80fda3cb29dcf879": "保管庫は追加済みです。",
++  "986a4b5f72dbdad5": "読み取り可能なフォルダーを選択してください。",
++  "7299e21472c048ce": "一致するプロジェクトなし",
++  "fac145d33435edfd": "ファイルと保存済みの引用は残ります。",
++  "305d3d683084c3e1": "この保管庫を読み取れるローカルプロジェクトを選択します。",
++  "7c0b4a6095ee28e4": "Markdown 保管庫",
++  "449c4401eaa3fa0b": "信頼できるフォルダーを選択します。選択したプロジェクトではノートのタイトルを検索できます。送信時またはキュー追加時に引用した Markdown が T3 に保存されます。",
++  "45122d96ef1be93b": "送信時またはキュー追加時に、直接入力したページタイトルが有効なグラフに送られます。"
  }
 diff --git c/apps/web/src/i18n/translations/ko.json w/apps/web/src/i18n/translations/ko.json
-index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..4c0b3cffe41b8f906e59c1f19d0e3a540719ccd1 100644
+index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..ee6732230f84f8c6db547081758594722c5921aa 100644
 --- c/apps/web/src/i18n/translations/ko.json
 +++ w/apps/web/src/i18n/translations/ko.json
-@@ -22233,5 +22233,75 @@
+@@ -22233,5 +22233,86 @@
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
    "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
@@ -1720,7 +2165,6 @@ index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..4c0b3cffe41b8f906e59c1f19d0e3a54
 +  "8a786d7b8908e129": "Roam을 검색하려면 두 글자 이상 입력하세요.",
 +  "f5c683d7504a3acc": "Roam 검색 결과가 없습니다.",
 +  "e98121445618e6f1": "Roam의 현재 내용",
-+  "02462f2e83d5870d": "Roam 자료를 첨부하지 못했습니다. 그래프와 연결을 확인하고 Codex 또는 Claude 모델 하나를 선택하거나 참조를 삭제하세요.",
 +  "8c22e90a532de5c5": "메시지가 컨텍스트 한도를 초과합니다. 참조를 일부 삭제하고 다시 시도하세요.",
 +  "41b9b385d3cdee79": "Roam 출처 선택",
 +  "298ff7a5cf4e2568": "사용할 수 없음",
@@ -1776,13 +2220,25 @@ index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..4c0b3cffe41b8f906e59c1f19d0e3a54
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "이 기기 연결",
 +  "c4018a2d94ce5905": "API 토큰",
-+  "cab0190cdb1719fb": "활성화된 모든 그래프에 검색어가 전송됩니다. T3는 대기 중이거나 전송된 인용을 보관합니다."
++  "042b498c58dc4402": "보관함",
++  "66a6e94a5798cd40": "다른 그래프에서 온라인 검색",
++  "199c286316d20c32": "페이지 및 노트",
++  "37874a526f5d802f": "로컬 결과가 없습니다.",
++  "aa4322173225286b": "Roam 출처를 첨부할 수 없습니다. 그래프 또는 보관함 접근 권한을 확인하고 Codex 또는 Claude 모델 하나로 다시 시도하거나 참조를 삭제하세요.",
++  "80fda3cb29dcf879": "이미 추가된 보관함입니다.",
++  "986a4b5f72dbdad5": "읽을 수 있는 폴더를 선택하세요.",
++  "7299e21472c048ce": "일치하는 프로젝트 없음",
++  "fac145d33435edfd": "파일과 저장된 인용은 유지됩니다.",
++  "305d3d683084c3e1": "이 보관함을 읽을 수 있는 로컬 프로젝트를 선택하세요.",
++  "7c0b4a6095ee28e4": "Markdown 보관함",
++  "449c4401eaa3fa0b": "신뢰할 수 있는 폴더를 선택하세요. 선택한 프로젝트에서 노트 제목을 검색할 수 있습니다. 보내거나 대기열에 추가할 때 T3가 인용한 Markdown을 저장합니다.",
++  "45122d96ef1be93b": "보내거나 대기열에 추가할 때 직접 입력한 페이지 제목이 활성화된 그래프로 전송됩니다."
  }
 diff --git c/apps/web/src/i18n/translations/pl.json w/apps/web/src/i18n/translations/pl.json
-index 4c48770655b21a364539bbf5d8c69f30b08aa57e..e744b9df27f6feee223caf8a6c4446ecd19be4d1 100644
+index 4c48770655b21a364539bbf5d8c69f30b08aa57e..b4ead3b8e16b66bca850d1b5f813f48b090de2be 100644
 --- c/apps/web/src/i18n/translations/pl.json
 +++ w/apps/web/src/i18n/translations/pl.json
-@@ -25090,5 +25090,75 @@
+@@ -25090,5 +25090,86 @@
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
@@ -1801,7 +2257,6 @@ index 4c48770655b21a364539bbf5d8c69f30b08aa57e..e744b9df27f6feee223caf8a6c4446ec
 +  "8a786d7b8908e129": "Wpisz co najmniej dwa znaki, aby wyszukać w Roam.",
 +  "f5c683d7504a3acc": "Brak wyników w Roam.",
 +  "e98121445618e6f1": "Aktualna treść w Roam",
-+  "02462f2e83d5870d": "Nie udało się dołączyć źródeł z Roam. Sprawdź grafy i połączenie, wybierz jeden model Codex lub Claude albo usuń odwołania.",
 +  "8c22e90a532de5c5": "Wiadomość przekracza limit kontekstu. Usuń część odwołań i spróbuj ponownie.",
 +  "41b9b385d3cdee79": "Wybierz źródło Roam",
 +  "298ff7a5cf4e2568": "Niedostępne",
@@ -1857,13 +2312,25 @@ index 4c48770655b21a364539bbf5d8c69f30b08aa57e..e744b9df27f6feee223caf8a6c4446ec
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Połącz to urządzenie",
 +  "c4018a2d94ce5905": "Token API",
-+  "cab0190cdb1719fb": "Wszystkie włączone grafy otrzymują wyszukiwane słowa. T3 zachowuje cytaty w kolejce i wysłanych wiadomościach."
++  "042b498c58dc4402": "Sejf",
++  "66a6e94a5798cd40": "Szukaj online w innych grafach",
++  "199c286316d20c32": "Strony i notatki",
++  "37874a526f5d802f": "Brak lokalnych wyników.",
++  "aa4322173225286b": "Nie udało się dołączyć źródeł Roam. Sprawdź dostęp do grafu lub sejfu i spróbuj ponownie z jednym modelem Codex lub Claude albo usuń odwołania.",
++  "80fda3cb29dcf879": "Sejf jest już dodany.",
++  "986a4b5f72dbdad5": "Wybierz folder z dostępem do odczytu.",
++  "7299e21472c048ce": "Brak pasujących projektów",
++  "fac145d33435edfd": "Pliki i zapisane cytaty pozostaną.",
++  "305d3d683084c3e1": "Wybierz lokalne projekty, które mogą czytać ten sejf.",
++  "7c0b4a6095ee28e4": "Sejfy Markdown",
++  "449c4401eaa3fa0b": "Wybierz zaufany folder. Wybrane projekty mogą wyszukiwać tytuły notatek. T3 zapisuje cytowany Markdown przy wysyłaniu lub dodaniu do kolejki.",
++  "45122d96ef1be93b": "Przy wysyłaniu lub dodaniu do kolejki włączone grafy otrzymują bezpośrednio wpisane tytuły stron."
  }
 diff --git c/apps/web/src/i18n/translations/pt-BR.json w/apps/web/src/i18n/translations/pt-BR.json
-index fa5635dc1a4c5168d7978c8374bf639e75af0b92..8a64bd4b1d52cee3f3a9b52afad28f97eb2d7e1b 100644
+index fa5635dc1a4c5168d7978c8374bf639e75af0b92..e5d2c67298b38852cfb73714967d47bd9ccb8a23 100644
 --- c/apps/web/src/i18n/translations/pt-BR.json
 +++ w/apps/web/src/i18n/translations/pt-BR.json
-@@ -23449,5 +23449,75 @@
+@@ -23449,5 +23449,86 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
@@ -1882,7 +2349,6 @@ index fa5635dc1a4c5168d7978c8374bf639e75af0b92..8a64bd4b1d52cee3f3a9b52afad28f97
 +  "8a786d7b8908e129": "Digite pelo menos dois caracteres para pesquisar no Roam.",
 +  "f5c683d7504a3acc": "Nenhum resultado no Roam.",
 +  "e98121445618e6f1": "Atual no Roam",
-+  "02462f2e83d5870d": "Não foi possível anexar as fontes do Roam. Verifique os grafos e a conexão, use um único modelo Codex ou Claude ou remova as referências.",
 +  "8c22e90a532de5c5": "A mensagem excede o limite de contexto. Remova algumas referências e tente novamente.",
 +  "41b9b385d3cdee79": "Escolher uma fonte do Roam",
 +  "298ff7a5cf4e2568": "Indisponível",
@@ -1938,13 +2404,25 @@ index fa5635dc1a4c5168d7978c8374bf639e75af0b92..8a64bd4b1d52cee3f3a9b52afad28f97
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Conectar este dispositivo",
 +  "c4018a2d94ce5905": "Token de API",
-+  "cab0190cdb1719fb": "Todos os grafos habilitados recebem os termos de pesquisa. O T3 mantém as citações enviadas e na fila."
++  "042b498c58dc4402": "Cofre",
++  "66a6e94a5798cd40": "Pesquisar em outros grafos online por",
++  "199c286316d20c32": "Páginas e notas",
++  "37874a526f5d802f": "Nenhum resultado local.",
++  "aa4322173225286b": "Não foi possível anexar as fontes do Roam. Verifique o acesso ao grafo ou cofre e tente novamente com um único modelo Codex ou Claude, ou remova as referências.",
++  "80fda3cb29dcf879": "Cofre já adicionado.",
++  "986a4b5f72dbdad5": "Escolha uma pasta com acesso de leitura.",
++  "7299e21472c048ce": "Nenhum projeto correspondente",
++  "fac145d33435edfd": "Os arquivos e as citações salvas serão mantidos.",
++  "305d3d683084c3e1": "Selecione os projetos locais que podem ler este cofre.",
++  "7c0b4a6095ee28e4": "Cofres Markdown",
++  "449c4401eaa3fa0b": "Escolha uma pasta confiável. Os projetos selecionados podem pesquisar títulos de notas. O T3 salva o Markdown citado ao enviar ou colocar na fila.",
++  "45122d96ef1be93b": "Os grafos ativados recebem os títulos de páginas digitados diretamente ao enviar ou colocar na fila."
  }
 diff --git c/apps/web/src/i18n/translations/ru.json w/apps/web/src/i18n/translations/ru.json
-index 2373a65e1bc3d086add6651e5291186ffe2021a1..d7c7849f935d3a2fed99756a82c100e8e8415cdd 100644
+index 2373a65e1bc3d086add6651e5291186ffe2021a1..4df18e44bec3193fecb02358e9dc852cf977406d 100644
 --- c/apps/web/src/i18n/translations/ru.json
 +++ w/apps/web/src/i18n/translations/ru.json
-@@ -24937,5 +24937,75 @@
+@@ -24937,5 +24937,86 @@
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
@@ -1963,7 +2441,6 @@ index 2373a65e1bc3d086add6651e5291186ffe2021a1..d7c7849f935d3a2fed99756a82c100e8
 +  "8a786d7b8908e129": "Введите хотя бы два символа для поиска в Roam.",
 +  "f5c683d7504a3acc": "В Roam ничего не найдено.",
 +  "e98121445618e6f1": "Сейчас в Roam",
-+  "02462f2e83d5870d": "Не удалось прикрепить источники Roam. Проверьте графы и подключение, выберите одну модель Codex или Claude либо удалите ссылки.",
 +  "8c22e90a532de5c5": "Сообщение превышает лимит контекста. Удалите часть ссылок и повторите попытку.",
 +  "41b9b385d3cdee79": "Выберите источник Roam",
 +  "298ff7a5cf4e2568": "Недоступен",
@@ -2019,13 +2496,25 @@ index 2373a65e1bc3d086add6651e5291186ffe2021a1..d7c7849f935d3a2fed99756a82c100e8
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Подключить устройство",
 +  "c4018a2d94ce5905": "Токен API",
-+  "cab0190cdb1719fb": "Все подключённые графы получают поисковые запросы. T3 сохраняет цитаты в очереди и отправленных сообщениях."
++  "042b498c58dc4402": "Хранилище",
++  "66a6e94a5798cd40": "Искать в других графах онлайн",
++  "199c286316d20c32": "Страницы и заметки",
++  "37874a526f5d802f": "Локальных совпадений нет.",
++  "aa4322173225286b": "Не удалось прикрепить источники Roam. Проверьте доступ к графу или хранилищу и повторите попытку с одной моделью Codex или Claude либо удалите ссылки.",
++  "80fda3cb29dcf879": "Хранилище уже добавлено.",
++  "986a4b5f72dbdad5": "Выберите папку с доступом для чтения.",
++  "7299e21472c048ce": "Нет подходящих проектов",
++  "fac145d33435edfd": "Файлы и сохранённые цитаты останутся.",
++  "305d3d683084c3e1": "Выберите локальные проекты, которым можно читать это хранилище.",
++  "7c0b4a6095ee28e4": "Хранилища Markdown",
++  "449c4401eaa3fa0b": "Выберите доверенную папку. Выбранные проекты смогут искать заметки по заголовкам. T3 сохраняет цитируемый Markdown при отправке или добавлении в очередь.",
++  "45122d96ef1be93b": "При отправке или добавлении в очередь включённые графы получают введённые вручную названия страниц."
  }
 diff --git c/apps/web/src/i18n/translations/sv.json w/apps/web/src/i18n/translations/sv.json
-index 26bba7a4e66ef083f658257d283fe6411cc947ee..0119e5f43eaebc704f118da1b631908416558cee 100644
+index 26bba7a4e66ef083f658257d283fe6411cc947ee..49857116f24e4a6a6874908714726efdd08eaa3b 100644
 --- c/apps/web/src/i18n/translations/sv.json
 +++ w/apps/web/src/i18n/translations/sv.json
-@@ -23281,5 +23281,75 @@
+@@ -23281,5 +23281,86 @@
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
@@ -2044,7 +2533,6 @@ index 26bba7a4e66ef083f658257d283fe6411cc947ee..0119e5f43eaebc704f118da1b6319084
 +  "8a786d7b8908e129": "Ange minst två tecken för att söka i Roam.",
 +  "f5c683d7504a3acc": "Inga resultat i Roam.",
 +  "e98121445618e6f1": "Aktuellt i Roam",
-+  "02462f2e83d5870d": "Det gick inte att bifoga Roam-källorna. Kontrollera grafer och anslutning, välj en enda Codex- eller Claude-modell eller ta bort referenserna.",
 +  "8c22e90a532de5c5": "Meddelandet överskrider kontextgränsen. Ta bort några referenser och försök igen.",
 +  "41b9b385d3cdee79": "Välj en Roam-källa",
 +  "298ff7a5cf4e2568": "Inte tillgänglig",
@@ -2100,13 +2588,25 @@ index 26bba7a4e66ef083f658257d283fe6411cc947ee..0119e5f43eaebc704f118da1b6319084
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "Anslut den här enheten",
 +  "c4018a2d94ce5905": "API-token",
-+  "cab0190cdb1719fb": "Alla aktiverade grafer får söktermerna. T3 sparar köade och skickade citat."
++  "042b498c58dc4402": "Valv",
++  "66a6e94a5798cd40": "Sök online i andra grafer efter",
++  "199c286316d20c32": "Sidor och anteckningar",
++  "37874a526f5d802f": "Inga lokala träffar.",
++  "aa4322173225286b": "Det gick inte att bifoga Roam-källor. Kontrollera åtkomst till grafen eller valvet och försök igen med en enda Codex- eller Claude-modell, eller ta bort referenserna.",
++  "80fda3cb29dcf879": "Valvet har redan lagts till.",
++  "986a4b5f72dbdad5": "Välj en läsbar mapp.",
++  "7299e21472c048ce": "Inga matchande projekt",
++  "fac145d33435edfd": "Filer och sparade citat finns kvar.",
++  "305d3d683084c3e1": "Välj lokala projekt som får läsa detta valv.",
++  "7c0b4a6095ee28e4": "Markdown-valv",
++  "449c4401eaa3fa0b": "Välj en betrodd mapp. Valda projekt kan söka i anteckningarnas titlar. T3 sparar citerad Markdown när du skickar eller köar ett meddelande.",
++  "45122d96ef1be93b": "Aktiverade grafer får direkt angivna sidtitlar när du skickar eller köar ett meddelande."
  }
 diff --git c/apps/web/src/i18n/translations/zh.json w/apps/web/src/i18n/translations/zh.json
-index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..55ddbc90fecdd498c02b49cc5c6667ebd4616888 100644
+index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..b8ea843de8d8cea4d636eacbf0e530c98533407f 100644
 --- c/apps/web/src/i18n/translations/zh.json
 +++ w/apps/web/src/i18n/translations/zh.json
-@@ -21856,5 +21856,75 @@
+@@ -21856,5 +21856,86 @@
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
    "a9de1f058a7e1f55": ["输出：", ["tokens"]],
@@ -2125,7 +2625,6 @@ index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..55ddbc90fecdd498c02b49cc5c6667eb
 +  "8a786d7b8908e129": "请至少输入两个字符以搜索 Roam。",
 +  "f5c683d7504a3acc": "Roam 中没有匹配结果。",
 +  "e98121445618e6f1": "Roam 中的当前内容",
-+  "02462f2e83d5870d": "无法附加 Roam 来源。请检查图谱和连接，使用单个 Codex 或 Claude 模型，或移除引用。",
 +  "8c22e90a532de5c5": "消息超出上下文限制。请移除部分引用后重试。",
 +  "41b9b385d3cdee79": "选择 Roam 来源",
 +  "298ff7a5cf4e2568": "不可用",
@@ -2181,7 +2680,19 @@ index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..55ddbc90fecdd498c02b49cc5c6667eb
 +  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
 +  "f2b55cdfbe8666c2": "连接此设备",
 +  "c4018a2d94ce5905": "API 令牌",
-+  "cab0190cdb1719fb": "所有启用的图谱都会收到搜索词。T3 会保留排队中和已发送的引用。"
++  "042b498c58dc4402": "笔记库",
++  "66a6e94a5798cd40": "在线搜索其他图谱",
++  "199c286316d20c32": "页面和笔记",
++  "37874a526f5d802f": "没有本地匹配项。",
++  "aa4322173225286b": "无法附加 Roam 来源。请检查图谱或笔记库的访问权限，然后使用单个 Codex 或 Claude 模型重试，或移除引用。",
++  "80fda3cb29dcf879": "已添加该笔记库。",
++  "986a4b5f72dbdad5": "请选择可读取的文件夹。",
++  "7299e21472c048ce": "没有匹配的项目",
++  "fac145d33435edfd": "文件和已保存的引用会保留。",
++  "305d3d683084c3e1": "选择可以读取此笔记库的本地项目。",
++  "7c0b4a6095ee28e4": "Markdown 笔记库",
++  "449c4401eaa3fa0b": "选择可信的文件夹。所选项目可以搜索笔记标题。发送或加入队列时，T3 会保存引用的 Markdown。",
++  "45122d96ef1be93b": "发送或加入队列时，已启用的图谱将收到直接输入的页面标题。"
  }
 diff --git c/apps/web/src/lib/composerContextRecords.ts w/apps/web/src/lib/composerContextRecords.ts
 index 51c03da61e8d165abec432e0574a45a0fa774bc1..2fb5d168aa47f91d5e35397c157495fcb565c413 100644

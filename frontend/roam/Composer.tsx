@@ -28,7 +28,8 @@ export function useRoamScope(environment: string, project: string | null) {
   return { scope, session };
 }
 
-const itemId = (hit: RoamHit) => "roam:" + hit.kind + ":" + hit.graph + ":" + hit.uid;
+const itemId = (hit: RoamHit) =>
+  "roam:" + hit.kind + ":" + (hit.graphId ?? hit.graph) + ":" + hit.uid;
 type SearchResult = {
   first?: string | undefined;
   key: string;
@@ -42,7 +43,12 @@ export function useRoamSuggestions(session: Session | null, trigger: ComposerTri
   const kind =
     trigger?.kind === "roam-block" ? "block" : trigger?.kind === "roam-page" ? "page" : null;
   const fragment = trigger?.query.trim() ?? "";
-  const key = JSON.stringify([kind, fragment, trigger?.rangeStart, trigger?.rangeEnd]);
+  const key = JSON.stringify([kind, trigger?.query, trigger?.rangeStart, trigger?.rangeEnd]);
+  const mixed = kind === "page" && Boolean(session?.folders?.length);
+  const [online, setOnline] = useState<{ key: string; session: Session } | null>(null);
+  if (online && (online.key !== key || online.session !== session)) setOnline(null);
+  if (result && (result.key !== key || result.session !== session)) setResult(null);
+  const includeOnline = online?.key === key && online.session === session;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce network requests and abort obsolete cursor positions
   useEffect(() => {
     if (!session || !kind || fragment.length < 2) return;
@@ -60,16 +66,24 @@ export function useRoamSuggestions(session: Session | null, trigger: ComposerTri
                 : undefined) ?? (value.hits[0] ? itemId(value.hits[0]) : undefined),
           }));
       };
-      void search(session, kind, fragment, controller.signal, receive).then(receive, () => {
-        if (!controller.signal.aborted)
-          setResult({ key, session, hits: [], failed: session.graphs.map((g) => g.name) });
-      });
+      void search(session, kind, fragment, controller.signal, receive, includeOnline).then(
+        receive,
+        () => {
+          if (!controller.signal.aborted)
+            setResult({
+              key,
+              session,
+              hits: [],
+              failed: [...session.graphs, ...(session.folders ?? [])].map((g) => g.name),
+            });
+        },
+      );
     }, 200);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [session, kind, key, fragment]);
+  }, [session, kind, key, fragment, includeOnline]);
   if (!kind) return null;
   const current = result?.key === key && result.session === session ? result : null;
   const items: ComposerCommandItem[] = [];
@@ -85,15 +99,43 @@ export function useRoamSuggestions(session: Session | null, trigger: ComposerTri
       id: itemId(hit),
       reference,
       label: kind === "page" ? hit.title : hit.text || hit.uid,
-      description: kind === "page" ? hit.graph : hit.graph + " · " + hit.title,
+      description:
+        hit.kind === "vault"
+          ? gt`Vault` + " · " + hit.graph + " · " + hit.path
+          : kind === "page"
+            ? hit.graph
+            : hit.graph + " · " + hit.title,
+    });
+  }
+  const onlineAction =
+    mixed &&
+    session &&
+    fragment.length >= 2 &&
+    !includeOnline &&
+    session.graphs.some((g) => g.connection !== "desktop");
+  if (onlineAction) {
+    items.push({
+      type: "roam-online",
+      id: "online:" + session.revision + key,
+      label: gt`Search other graphs online for` + " “" + fragment + "”",
+      description: "",
     });
   }
   return {
+    mixed,
+    activateOnline: () => {
+      if (onlineAction) {
+        setOnline({ key, session });
+        setResult(null);
+      }
+    },
     items,
     first: current?.first,
     warning: current?.failed.length
       ? gt`Unavailable` + " · " + current.failed.join(", ")
-      : undefined,
+      : onlineAction && current && !current.hits.length
+        ? gt`No local matches.`
+        : undefined,
     isLoading: Boolean(session && fragment.length >= 2 && !current),
     emptyState:
       !session || current?.failed.length

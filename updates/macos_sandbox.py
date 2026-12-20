@@ -46,7 +46,7 @@ OFFLINE = """
   (global-name-prefix "ARK85ZXQ4Z.com.t3tools.t3code.MachPortRendezvousServer.")
   (global-name-prefix "org.chromium.Chromium.MachPortRendezvousServer."))
 (allow file-read* file-map-executable
-  (literal (param "ROOT")) (literal (param "PACKAGE")) (subpath (param "CHECKS")) (subpath (param "HELPER")) (subpath (param "JOSE"))
+  (literal (param "ROOT")) (literal (param "PACKAGE")) (subpath (param "CHECKS")) (subpath (param "HELPER")) (subpath (param "JOSE")) (subpath (param "IGNORE")) (subpath (param "YAML"))
   (subpath (param "BROWSERS")) (subpath (param "UPDATES"))
   (subpath "/Library/Fonts"))
 (allow mach-lookup
@@ -111,6 +111,8 @@ def run(phase, path, *args):
             "BROWSERS": browsers,
             "CHECKS": ROOT / "checks",
             "HELPER": ROOT / "helper",
+            "IGNORE": ROOT / "node_modules/ignore",
+            "YAML": ROOT / "node_modules/yaml",
             "JOSE": ROOT / "node_modules/jose",
             "UPDATES": ROOT / "updates",
         }

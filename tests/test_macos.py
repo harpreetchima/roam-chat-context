@@ -61,8 +61,8 @@ class Desktop(unittest.TestCase):
         import build
 
         for tag, other, total, queued, chat, markdown in [
-            (source.STABLE, source.STABLE_17, 262, 19, 20, 70),
-            (source.STABLE_17, source.STABLE, 310, 21, 28, 110),
+            (source.STABLE, source.STABLE_17, 269, 20, 23, 70),
+            (source.STABLE_17, source.STABLE, 317, 22, 31, 110),
         ]:
             with self.subTest(tag=tag), patch("sys.platform", "darwin"):
                 self.assertTrue(source.TAG.fullmatch(tag))
@@ -96,12 +96,12 @@ Desktop credentials bypass environment proxies
 Native approval binds one profile
 manual codes expire
 connection labels follow committed slots
-# pass 23
+# pass 26
 Found no warnings, lint errors, or type errors
 i18n catalogs match
-RoamContext.integration.test.ts (6 tests)
-Tests  6 passed (6)
-roam/references.test.ts (11 tests)
+RoamContext.integration.test.ts (10 tests)
+Tests  10 passed (10)
+roam/references.test.ts (14 tests)
 SettingsSidebarNav.composition.browser.test.tsx (3 tests)
 useQueuedRunEdit.browser.test.tsx ({queued} tests)
 ChatView.browser.test.tsx ({chat} tests)

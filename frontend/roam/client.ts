@@ -7,6 +7,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import {
   references,
   snapshot,
+  vaultId,
   type RoamKind,
   type Session,
   type RoamHit,
@@ -20,7 +21,10 @@ export const scopeOf = (environment: string, project: string | null | undefined)
 const cache = "roam-chat-context.enabled.v2";
 const listeners = new Set<() => void>();
 const active = new Map<string, Session>();
-type CachedCatalog = { revision: number; graphs: Omit<Catalog["graphs"][number], "checked">[] };
+type CachedCatalog = Pick<Catalog, "folders"> & {
+  revision: number;
+  graphs: Omit<Catalog["graphs"][number], "checked">[];
+};
 let encoded: string | undefined;
 let catalog: CachedCatalog | undefined;
 export function subscribe(listener: () => void) {
@@ -69,8 +73,12 @@ export function sessionFor(scope: string) {
   if (catalog && !active.has(scope)) {
     const graphs = catalog.graphs
       .filter((graph) => allowsProject(graph, scope))
+      .map(({ id, name, connection }) => ({ id, name, ...(connection ? { connection } : {}) }));
+    const folders = (catalog.folders ?? [])
+      .filter((f) => f.scopes.includes(scope))
       .map(({ id, name }) => ({ id, name }));
-    if (graphs.length) active.set(scope, { scope, revision: catalog.revision, graphs });
+    if (graphs.length || folders.length)
+      active.set(scope, { scope, revision: catalog.revision, graphs, folders });
   }
   return active.get(scope) ?? null;
 }
@@ -78,9 +86,16 @@ export function applyCatalog(data: Catalog) {
   if (!available()) throw new Error("desktop");
   const next = JSON.stringify({
     revision: data.revision,
+    folders: data.folders?.map(({ id, name, scopes }) => ({ id, name, scopes })),
     graphs: data.graphs
       .toSorted((a, b) => (a.name < b.name ? -1 : 1))
-      .map(({ id, name, scopes, allProjects }) => ({ id, name, scopes, allProjects })),
+      .map(({ id, name, scopes, allProjects, connection }) => ({
+        id,
+        name,
+        scopes,
+        allProjects,
+        connection,
+      })),
   });
   if (encoded === next && localStorage.getItem(cache) === next) return;
   localStorage.setItem(cache, next);
@@ -111,7 +126,9 @@ async function request(
     !hits.every(
       (h) =>
         h.graph === graph.name &&
-        (h.kind === "page" || h.kind === "block") &&
+        (s.folders?.includes(graph)
+          ? h.kind === "vault" && typeof h.path === "string" && vaultId(h.uid) === graph.id
+          : h.kind === "page" || h.kind === "block") &&
         typeof h.text === "string" &&
         typeof h.title === "string" &&
         typeof h.uid === "string" &&
@@ -133,19 +150,24 @@ export function interleave(groups: RoamHit[][]) {
 }
 export async function search(
   s: Session,
-  kind: RoamKind,
+  kind: Exclude<RoamKind, "vault">,
   fragment: string,
   signal: AbortSignal,
   progress?: (result: Results) => void,
+  online = false,
 ) {
-  const groups: RoamHit[][] = s.graphs.map(() => []);
+  const folders = kind === "page" ? (s.folders ?? []) : [];
+  const sources = folders.length
+    ? [...s.graphs.filter((g) => online || g.connection === "desktop"), ...folders]
+    : s.graphs;
+  const groups: RoamHit[][] = sources.map(() => []);
   const failed: string[] = [];
   const result = () => ({ hits: interleave(groups), failed: [...failed] });
   await Promise.all(
-    s.graphs.map(async (graph, i) => {
+    sources.map(async (graph, i) => {
       try {
         groups[i] = (await request(s, graph, { action: "search", kind, fragment }, signal)).filter(
-          (h) => h.kind === kind,
+          (h) => h.kind === kind || h.kind === "vault",
         );
       } catch {
         failed.push(graph.name);
@@ -160,9 +182,12 @@ export async function search(
 export async function lookup(s: Session, refs: Target[], signal?: AbortSignal): Promise<Results> {
   const batches = new Map<Session["graphs"][number], Map<string, object>>();
   for (const { graph, graphId, kind, uid, title } of refs) {
-    const targets = graph
-      ? s.graphs.filter((g) => g.name === graph && g.id === (graphId ?? "legacy-" + graph))
-      : s.graphs;
+    const targets =
+      kind === "vault"
+        ? (s.folders ?? []).filter((f) => f.id === graphId)
+        : graph
+          ? s.graphs.filter((g) => g.name === graph && g.id === (graphId ?? "legacy-" + graph))
+          : s.graphs;
     if (!targets.length) throw new Error("Disabled graph");
     const ref = uid ? { kind, uid } : { kind, title };
     for (const target of targets) {
@@ -229,7 +254,7 @@ async function resolveDraft(
   for (const ref of refs) {
     check(s);
     if (!valid()) throw cancelled;
-    if (ref.graph) {
+    if (ref.graph || ref.kind === "vault") {
       bound.push(ref);
       continue;
     }
@@ -273,8 +298,8 @@ export function prepare(
 ) {
   const s = sessionFor(scope);
   if (!s && !text.includes("t3-context://v1/roam-")) return null;
-  const refs = references(text);
-  if (!refs.length || (!s && !refs.some((r) => r.graph))) return null;
+  const refs = references(text).filter((r) => r.kind === "vault" || r.graph || s?.graphs.length);
+  if (!refs.length) return null;
   if (!s || !supported || (provider !== "codex" && provider !== "claudeAgent") || refs.length > 50)
     throw new Error("Unsupported Roam send");
   return resolveDraft(s, text, refs, valid);

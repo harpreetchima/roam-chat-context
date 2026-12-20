@@ -7,7 +7,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { projectEnvironment } from "../../state/projects";
 import { connectionKind, type Connection } from "../../roam/token";
 import { applyCatalog, scopeOf } from "../../roam/client";
-import { allowsProject } from "../../roam/access";
+import { allowsProject, type ProjectAccess } from "../../roam/access";
 import {
   manage,
   authorize,
@@ -15,6 +15,7 @@ import {
   forget,
   type Catalog,
   type GraphInfo,
+  type FolderInfo,
 } from "../../roam/transport";
 import { useProjects } from "../../state/entities";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
@@ -57,6 +58,9 @@ export function RoamSettings() {
   const key = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
   const graph = data?.graphs.find((g) => editor && "id" in editor && g.id === editor.id);
+  const folder = data?.folders?.find((f) => editor && "id" in editor && f.id === editor.id);
+  const source = folder ?? graph;
+  const filtered = projects.filter((p) => p.title.toLowerCase().includes(filter.toLowerCase()));
   const credentials = editor?.mode === "add" || editor?.mode === "replace";
   const issue = (e: unknown) => {
     switch (e instanceof Error ? e.message : "") {
@@ -91,6 +95,10 @@ export function RoamSettings() {
         return gt`Unlock the keyring or check the saved key.`;
       case "rate-limited":
         return gt`Rate limited. Try again later.`;
+      case "duplicate-folder":
+        return gt`Vault already added.`;
+      case "folder":
+        return gt`Choose a readable folder.`;
       case "duplicate":
         return gt`Graph already added.`;
       case "reauthorize":
@@ -140,12 +148,17 @@ export function RoamSettings() {
       approval.current?.abort();
     };
   }, []);
-  async function run(action: string, target?: GraphInfo, extra: object = {}) {
+  async function run(action: string, target?: GraphInfo | FolderInfo, extra: object = {}) {
     if (busy || !local) return;
     setBusy(true);
     setError("");
     setTested("");
     try {
+      if (action === "folder") {
+        const root = await window.desktopBridge?.pickFolder();
+        if (!root) return;
+        extra = { root };
+      }
       if (action === "forget") {
         await forget();
         setManual(false);
@@ -205,6 +218,17 @@ export function RoamSettings() {
         setTested(target?.name ?? String("name" in candidate ? candidate.name : ""));
       else if (action !== "grant") edit(null);
     } catch (err) {
+      if (err instanceof Error && err.message === "stale") {
+        const fresh = await manage({ action: "list" }).catch(() => null);
+        if (fresh) {
+          update(fresh);
+          if (
+            target &&
+            ![...fresh.graphs, ...(fresh.folders ?? [])].some((s) => s.id === target.id)
+          )
+            edit(null);
+        }
+      }
       if (action === "authorize") requestAnimationFrame(() => code.current?.focus());
       setConnection(undefined);
       setTested("");
@@ -228,7 +252,7 @@ export function RoamSettings() {
   const forgetTitle = gt`Forget this device`;
   const projectTitle = gt`Project access`;
   const defaultLabel = gt`All local projects by default`;
-  function projectSummary(g: GraphInfo) {
+  function projectSummary(g: ProjectAccess) {
     const all = g.allProjects?.environment === local && Boolean(local);
     const titles = projects
       .filter((p) => allowsProject(g, scopeOf(p.environmentId, p.id)) !== all)
@@ -326,6 +350,48 @@ export function RoamSettings() {
                       variant="ghost"
                       disabled={busy}
                       onClick={() => edit({ mode: "remove", id: g.id })}
+                    >
+                      {remove}
+                    </Button>
+                  </div>
+                }
+              />
+            ))}
+            <SettingsRow
+              title={gt`Markdown vaults`}
+              description={gt`Choose a trusted folder. Selected projects can search note titles. T3 saves cited Markdown when you send or queue.`}
+              control={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || !local}
+                  onClick={() => void run("folder")}
+                >
+                  <PlusIcon aria-hidden />
+                  <T>Choose folder</T>
+                </Button>
+              }
+            />
+            {data.folders?.map((f) => (
+              <SettingsRow
+                key={f.id}
+                title={f.name}
+                description={projectSummary(f)}
+                control={
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => edit({ mode: "projects", id: f.id })}
+                    >
+                      {projectTitle}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => edit({ mode: "remove", id: f.id })}
                     >
                       {remove}
                     </Button>
@@ -462,18 +528,22 @@ export function RoamSettings() {
                       : editor.mode === "projects"
                         ? projectTitle
                         : remove}
-                {graph ? " · " + graph.name : ""}
+                {source ? " · " + source.name : ""}
               </DialogTitle>
               <DialogDescription>
-                {editor.mode === "add"
-                  ? gt`Use a read-only key. The default includes future local projects.`
-                  : editor.mode === "replace"
-                    ? gt`Use a read-only key. Project access stays the same.`
-                    : editor.mode === "remove"
-                      ? gt`Removes local access. Revoke the key in Roam separately.`
-                      : editor.mode === "forget"
-                        ? gt`Saved keys and chat history will remain.`
-                        : gt`The default includes future projects. Uncheck projects to exclude them. Turn off the default to clear local access and choose projects individually.`}
+                {folder
+                  ? editor.mode === "remove"
+                    ? gt`Files and saved citations will remain.`
+                    : gt`Select local projects that can read this vault.`
+                  : editor.mode === "add"
+                    ? gt`Use a read-only key. The default includes future local projects.`
+                    : editor.mode === "replace"
+                      ? gt`Use a read-only key. Project access stays the same.`
+                      : editor.mode === "remove"
+                        ? gt`Removes local access. Revoke the key in Roam separately.`
+                        : editor.mode === "forget"
+                          ? gt`Saved keys and chat history will remain.`
+                          : gt`The default includes future projects. Uncheck projects to exclude them. Turn off the default to clear local access and choose projects individually.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -529,10 +599,7 @@ export function RoamSettings() {
                           : gt`Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).`}
                     </p>
                     <p>
-                      <T>
-                        All enabled graphs receive search terms. T3 retains queued and sent
-                        citations.
-                      </T>
+                      <T>Enabled graphs receive bare page titles when you send or queue.</T>
                     </p>
                   </div>
                   {!graph ? (
@@ -548,18 +615,20 @@ export function RoamSettings() {
                   {testButton(graph)}
                 </form>
               ) : null}
-              {editor.mode === "projects" && graph ? (
+              {editor.mode === "projects" && source ? (
                 <>
-                  <label className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      checked={Boolean(local && graph.allProjects?.environment === local)}
-                      disabled={busy || !local}
-                      onCheckedChange={(enabled) =>
-                        void run("grant", graph, { environment: local, enabled })
-                      }
-                    />
-                    {defaultLabel}
-                  </label>
+                  {graph ? (
+                    <label className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={Boolean(local && graph.allProjects?.environment === local)}
+                        disabled={busy || !local}
+                        onCheckedChange={(enabled) =>
+                          void run("grant", graph, { environment: local, enabled })
+                        }
+                      />
+                      {defaultLabel}
+                    </label>
+                  ) : null}
                   <Input
                     size="sm"
                     aria-label={gt`Search projects`}
@@ -568,29 +637,29 @@ export function RoamSettings() {
                     onChange={(event) => setFilter(event.target.value)}
                   />
                   <div className="max-h-72 space-y-2 overflow-y-auto">
-                    {projects
-                      .filter((p) => p.title.toLowerCase().includes(filter.toLowerCase()))
-                      .map((p) => {
-                        const scope = scopeOf(p.environmentId, p.id);
-                        return (
-                          <label className="flex items-center gap-2 py-1 text-sm" key={scope}>
-                            <Checkbox
-                              checked={allowsProject(graph, scope)}
-                              disabled={busy}
-                              onCheckedChange={(enabled) =>
-                                void run("grant", graph, { scope, enabled })
-                              }
-                            />
-                            <span className="min-w-0 wrap-anywhere">
-                              {p.title}
-                              <small className="text-muted-foreground block">
-                                {p.workspaceRoot}
-                              </small>
-                            </span>
-                          </label>
-                        );
-                      })}
-                    {!projects.length ? <T>No projects selected</T> : null}
+                    {filtered.map((p) => {
+                      const scope = scopeOf(p.environmentId, p.id);
+                      return (
+                        <label className="flex items-center gap-2 py-1 text-sm" key={scope}>
+                          <Checkbox
+                            checked={allowsProject(source, scope)}
+                            disabled={busy}
+                            onCheckedChange={(enabled) =>
+                              void run("grant", source, { scope, enabled })
+                            }
+                          />
+                          <span className="min-w-0 wrap-anywhere">
+                            {p.title}
+                            <small className="text-muted-foreground block">{p.workspaceRoot}</small>
+                          </span>
+                        </label>
+                      );
+                    })}
+                    {!projects.length ? (
+                      <T>No projects selected</T>
+                    ) : !filtered.length ? (
+                      <T>No matching projects</T>
+                    ) : null}
                   </div>
                 </>
               ) : null}
@@ -615,7 +684,7 @@ export function RoamSettings() {
                 <Button
                   variant="destructive"
                   disabled={busy}
-                  onClick={() => void run(editor.mode, graph)}
+                  onClick={() => void run(editor.mode, source)}
                 >
                   {editor.mode === "remove" ? remove : forgetTitle}
                 </Button>

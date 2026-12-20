@@ -1,7 +1,17 @@
+import { markdown, noteId } from "./markdown.ts";
 import { request } from "node:http";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
+import {
+  realpathSync,
+  mkdirSync,
+  symlinkSync,
+  writeFileSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCatalog, type Vault } from "./catalog.ts";
@@ -238,4 +248,150 @@ test("existing grants require opt-in, and a default can be switched back to sele
   await change("grant", { id, scope, enabled: true });
   assert.equal(catalog.access(scope).graphs.length, 1);
   assert.deepEqual(catalog.access(future).graphs, []);
+});
+
+test("vaults require explicit project access and re-adding never restores old IDs", async (t) => {
+  const { dir, vault, source, catalog, change } = fixture(t);
+  const root = join(dir, "Notes");
+  mkdirSync(root);
+  mkdirSync(join(dir, "other/Notes"), { recursive: true });
+  await assert.rejects(change("folder", { root: "relative" }), /invalid-input/);
+  await assert.rejects(change("folder", { root: join(dir, "missing") }), /folder/);
+  const first = await change("folder", { root });
+  const { id } = first.folders[0];
+  assert.deepEqual(first.folders, [{ id, name: "Notes", scopes: [] }]);
+  assert.deepEqual(catalog.access(scope).folders, []);
+  await assert.rejects(change("folder", { root: join(root, ".") }), /duplicate-folder/);
+  const other = await change("folder", { root: join(dir, "other/Notes") });
+  assert.equal(other.folders[1].name, "Notes (2)");
+  await assert.rejects(
+    change("grant", { id, environment: "local", enabled: true }),
+    /invalid-input/,
+  );
+  const grant = await change("grant", { id, scope, enabled: true });
+  const restarted = openCatalog(dir, vault, source);
+  assert.deepEqual(restarted.list(), grant);
+  assert.deepEqual(restarted.access(scope).folders, [{ id, name: "Notes" }]);
+  const search = { action: "search", kind: "page", fragment: "test", id };
+  await assert.rejects(
+    catalog.read('["remote","project"]', grant.revision, search, signal()),
+    /forbidden/,
+  );
+  const pending = catalog.read(scope, grant.revision, search, signal());
+  await change("grant", { id, scope, enabled: false });
+  await assert.rejects(pending);
+  await change("remove", { id });
+  const again = await change("folder", { root });
+  assert.notEqual(again.folders[1].id, id);
+  await assert.rejects(catalog.read(scope, again.revision, search, signal()), /forbidden/);
+});
+
+test("vault paths stay local and fresh policies apply to both headers and selected bodies", async (t) => {
+  const { dir, catalog, change } = fixture(t);
+  const root = join(dir, "Notes");
+  for (const sub of ["Plans", ".obsidian", ".hidden", "Archive"])
+    mkdirSync(join(root, sub), { recursive: true });
+  const put = (path: string, text = "Secret") => writeFileSync(join(root, path), text);
+  put(".gitignore", "*.md\n!Plans/other.md\n");
+  put("Plans/.gitignore", "!*.md\nprivate.md\n");
+  put(
+    ".obsidian/app.json",
+    JSON.stringify({ userIgnoreFilters: ["Archive/", "Plans/tmp", "/draft\\.md$/"] }),
+  );
+  for (const path of [
+    "Plans/private.md",
+    "Plans/tmp.md",
+    "Plans/draft.md",
+    "Plans/.dot.md",
+    "hidden.md",
+    "Archive/x.md",
+    ".hidden/y.md",
+  ])
+    put(path);
+  const text = "\uFEFF---\r\ntitle: 'Cafe\u0301 outline'\r\n---\r\nSecret body [[Invisible]]";
+  put("Plans/001.MD", text);
+  put("Plans/other.md", "---\ntitle: [list]\n---\nSecret");
+  symlinkSync(join(root, "Plans/001.MD"), join(root, "Plans/alias.md"));
+  const { id } = (await change("folder", { root })).folders[0];
+  const { revision } = await change("grant", { id, scope, enabled: true });
+  const search = async (fragment: string) =>
+    (
+      await catalog.read(
+        scope,
+        revision,
+        { action: "search", kind: "page", id, fragment },
+        signal(),
+      )
+    ).hits;
+  const uid = noteId(id, "Plans/001.MD");
+  const hit = {
+    graph: "Notes",
+    uid,
+    kind: "vault",
+    title: "Café outline",
+    path: "Plans/001.MD",
+    text: "",
+  };
+  assert.deepEqual(await search("CAFÉ"), [hit]);
+  assert.deepEqual(await search("001"), [hit]);
+  assert.equal((await search("other"))[0].title, "other");
+  assert.deepEqual(await search("Secret"), []);
+  const read = (uid: string) =>
+    catalog.read(
+      scope,
+      revision,
+      { id, action: "resolve", refs: [{ kind: "vault", uid }] },
+      signal(),
+    );
+  assert.deepEqual((await read(uid)).hits, [{ ...hit, text }]);
+  for (const path of [
+    "Plans/private.md",
+    "Plans/tmp.md",
+    "Plans/draft.md",
+    "Plans/.dot.md",
+    "hidden.md",
+    "Archive/x.md",
+    ".hidden/y.md",
+    "Plans/alias.md",
+  ])
+    await assert.rejects(read(noteId(id, path)), /missing/);
+  await assert.rejects(read("../001.MD"), /invalid-input/);
+  put("Plans/.gitignore", "001.MD");
+  await assert.rejects(read(uid), /missing/);
+  put("Plans/.gitignore", "!*.md");
+  rmSync(join(root, "Plans/001.MD"));
+  symlinkSync(join(root, "hidden.md"), join(root, "Plans/001.MD"));
+  await assert.rejects(read(uid), /missing/);
+  rmSync(join(root, "Plans/.gitignore"));
+  symlinkSync(join(root, ".gitignore"), join(root, "Plans/.gitignore"));
+  await assert.rejects(search("other"));
+});
+
+test("a vault lookup walks once, stops at the last selection and never inspects other bodies", async (t) => {
+  const { dir, change } = fixture(t);
+  const root = join(dir, "Fixture");
+  mkdirSync(root);
+  for (let i = 0; i < 12; i++) writeFileSync(join(root, "note" + i + ".md"), "text");
+  const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+  const counts = { entries: 0, headers: 0, bodies: 0 };
+  const hits = await markdown(
+    folder,
+    { action: "search", kind: "page", fragment: "note" },
+    signal(),
+    counts,
+  );
+  assert.equal(hits.length, 8);
+  assert.deepEqual(counts, { entries: 12, headers: 12, bodies: 0 });
+  const refs = [hits[2], hits[0], hits[2]].map(({ uid }) => ({ kind: "vault", uid }));
+  const bodyCounts = { entries: 0, headers: 0, bodies: 0 };
+  assert.deepEqual(
+    (await markdown(folder, { action: "resolve", refs }, signal(), bodyCounts)).map((h) => h.uid),
+    [hits[0].uid, hits[2].uid],
+  );
+  assert.deepEqual(bodyCounts, { entries: 3, headers: 0, bodies: 2 });
+  await assert.rejects(
+    markdown(folder, { action: "resolve", refs }, AbortSignal.abort(), bodyCounts),
+    /abort/i,
+  );
+  assert.equal(bodyCounts.bodies, 2);
 });

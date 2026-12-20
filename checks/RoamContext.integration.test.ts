@@ -11,7 +11,7 @@ import {
   OrchestrationV2ThreadProjectionJson,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { references, snapshot, readSnapshot } from "../../../../web/src/roam/references.ts";
+import { linkFor, references, snapshot, readSnapshot } from "../../../../web/src/roam/references.ts";
 import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
@@ -23,9 +23,11 @@ import {
   runOrchestratorV2ProviderReplayScenario,
 } from "./ProviderReplayHarness.ts";
 
-for (const name of ["simple", "queued_turn", "message_steering"]) {
+for (const scenario of ["simple", "queued_turn", "message_steering", "vault", "queued_vault"]) {
+  const vault = scenario.endsWith("vault");
+  const name = vault ? (scenario === "vault" ? "simple" : "queued_turn") : scenario;
   for (const provider of ["codex", "claudeAgent"]) {
-    it.effect(provider + " delivers one Roam snapshot for two references / " + name, () =>
+    it.effect(provider + " delivers one Roam snapshot for two references / " + scenario, () =>
       Effect.gen(function* () {
         const fixture = findReplayFixture(name)!;
         const driver = fixture.providers.find((d) => d.driver === provider)!;
@@ -40,27 +42,43 @@ for (const name of ["simple", "queued_turn", "message_steering"]) {
         }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
         const command = material.commands.findLast((c) => c.type === "message.dispatch")!;
         const original = command.text;
-        const fact = "violet-pelican-735";
-        const draft = "Read ((TEST-0001)) and ((TEST-0001))";
-        const { text, records } = snapshot(
-          draft,
-          references(draft).map((ref) => ({ ...ref, graph: "Demo" })),
-          [
-            {
+        const graphId = "12345678-1111-4000-8888-123456789abc";
+        const fact = vault ? "# Friday [[Unresolved]]" : "violet-pelican-735";
+        const selected = vault
+          ? {
+              kind: "vault" as const,
+              graph: "Studio",
+              graphId,
+              path: "Plans/001.md",
+              uid: "rv1_" + graphId + "_" + "a".repeat(43),
+              title: "Project outline",
+              text: fact,
+            }
+          : {
+              kind: "block" as const,
               graph: "Demo",
-              kind: "block",
               uid: "TEST-0001",
               title: "Venue notes",
               text: fact,
-            },
-          ],
-        );
+            };
+        const chip = linkFor(selected);
+        const draft = "Read " + chip + " and " + chip;
+        const { text, records } = snapshot(draft, references(draft), [
+          selected,
+          { ...selected, uid: "unused", text: "unselected note" },
+        ]);
         const context = Schema.decodeUnknownSync(OrchestrationMessageContext)({
           version: 1,
           records,
         });
         assert.equal(records.length, 1);
         const projected = projectComposerContextForProvider({ text, records: context.records });
+        assert.isFalse(projected.includes("unselected note"));
+        if (vault) {
+          assert.include(projected, "Plans/001.md");
+          assert.include(projected, "Studio");
+          selected.text = "Changed after queue";
+        }
         assert.equal(projected.split(fact).length, 2);
         assert.equal(projected.split("ref=" + records[0]!.contextId).length, 3);
         assert.isFalse(text.includes(fact));

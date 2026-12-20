@@ -23,17 +23,17 @@ BASE = "v0.1.17-nightly.20261217.6360"
 PINS = {
     STABLE_17: (
         "7d83e0cad934e53da313b1e4e410695d9706669d",
-        "a9c8c92341955a5f619f68a2f48c13e1118f1fb167b5fed8825ec3e77c54bcf8",
+        "c6e39f751e8a7357ba0cb8aa94c51930d33c28726cd6f1f5000e4c365985d10a",
         "6.3.1",
     ),
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "12b05e95174bc154293d5b9846de157fcf3397f76b64a5971f7e5f9d2636af82",
+        "0dd2bec00d66f07bfe8e09e57ee408a9203afae6f1f6f78b82070268a496c1b3",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "61c23509e630d262e8a01b911a2ea37c07b0f647c0b370a93cf3f0ad6eaea802",
+        "669455fd1a090f430e832b3af36c507f87eba6fa30178b3411cebe6bf3a9c1e7",
         "6.3.1",
     ),
 }
@@ -183,7 +183,7 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=44):
+def paths(recipe, count=46):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
     if len(files) != count or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
@@ -318,7 +318,7 @@ def overlay(work, tag=None):
 def apply(work, tag, baseline=None):
     base = baseline or baseline_for(tag)
     recipe = patch(base)
-    allowed = paths(recipe, 32)
+    allowed = paths(recipe, 34)
     if allowed.intersection(OVERLAY):
         raise Review("Integration patch overlaps the source overlay")
     if (

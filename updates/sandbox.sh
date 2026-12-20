@@ -42,6 +42,8 @@ case "$phase" in
       --setenv PATH /node/bin:/work/node_modules/.bin:/usr/bin --setenv PLAYWRIGHT_BROWSERS_PATH /browsers --setenv DISPLAY :97 \
       --ro-bind "$root/checks" /connector/checks --ro-bind "$root/helper" /connector/helper \
       --ro-bind "$root/node_modules/jose" /connector/node_modules/jose \
+      --ro-bind "$root/node_modules/ignore" /connector/node_modules/ignore \
+      --ro-bind "$root/node_modules/yaml" /connector/node_modules/yaml \
       --ro-bind "$root/updates" /connector/updates --setenv T3_CHECKOUT /work \
       --setenv ELECTRON_DISABLE_SANDBOX 1 --setenv ELECTRON_OZONE_PLATFORM_HINT x11 \
       /bin/bash /connector/updates/inside.sh "$phase"

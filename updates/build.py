@@ -105,14 +105,14 @@ def evidence(log, tag):
         "Native approval binds one profile",
         "manual codes expire",
         "connection labels follow committed slots",
-        "RoamContext.integration.test.ts (6 tests)",
+        "RoamContext.integration.test.ts (10 tests)",
         "roam/references.test.ts (",
         "ChatView.browser.test.tsx (",
         "ChatMarkdown.browser.test.tsx (",
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        inventory = {STABLE: (262, 19, 20, 70), STABLE_17: (310, 21, 28, 110)}
+        inventory = {STABLE: (269, 20, 23, 70), STABLE_17: (317, 22, 31, 110)}
         if tag not in inventory:
             raise Review("Missing verification inventory for this release")
         total, queued, chat, markdown = inventory[tag]
@@ -121,20 +121,20 @@ def evidence(log, tag):
             f"useQueuedRunEdit.browser.test.tsx ({queued} tests)",
             f"ChatView.browser.test.tsx ({chat} tests)",
             f"ChatMarkdown.browser.test.tsx ({markdown} tests)",
-            "roam/references.test.ts (11 tests)",
+            "roam/references.test.ts (14 tests)",
         ]
     suites = re.findall(r"Tests\s+(\d+) passed \((\d+)\)", text)
     helpers = re.search(r"(?:ℹ|#) pass (\d+)", text)
     if (
         not helpers
-        or int(helpers[1]) < 23
+        or int(helpers[1]) < 26
         or len(suites) != 2
         or any(a != b for a, b in suites)
-        or int(suites[0][0]) < 6
+        or int(suites[0][0]) < 10
         or (
             int(suites[1][0]) != total
             if sys.platform == "darwin"
-            else int(suites[1][0]) < 266
+            else int(suites[1][0]) < 273
         )
         or not all(m in text for m in markers)
     ):
