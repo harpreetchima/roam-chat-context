@@ -11,9 +11,11 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/pingdotgg/t3code.git"
-STABLE = "v0.1.16"
+STABLES = ("v0.1.16", "v0.1.17")
+STABLE = STABLES[-1]
+LEGACY_STABLE = STABLES[0]
 NIGHTLY = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+")
-TAG = re.compile(NIGHTLY.pattern + "|" + re.escape(STABLE))
+TAG = re.compile(NIGHTLY.pattern + "|" + "|".join(map(re.escape, STABLES)))
 SHA = re.compile("[a-f0-9]{40}")
 FIRST = "v0.1.17-nightly.20261213.6145"
 BASE = "v0.1.17-nightly.20261217.6360"
@@ -31,11 +33,29 @@ PINS = {
     ),
 }
 COMMITS = {tag: pin[0] for tag, pin in PINS.items()}
-COMMITS[STABLE] = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
+COMMITS.update(
+    {
+        "v0.1.16": "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff",
+        "v0.1.17": "7d83e0cad934e53da313b1e4e410695d9706669d",
+    }
+)
+
+# Stable 0.1.16 can reuse the reviewed 6145 integration patch. Stable 0.1.17
+# has four files that need a different patch from the reviewed 6360 baseline.
+STABLE_PATCHES = {
+    "v0.1.17": (
+        "patches/stable-017.patch",
+        "4280cad9f5664c5ac020ce1dbf1771c25d5046cdd8141c1355788df0d482de23",
+    ),
+}
 
 
 def baseline_for(tag):
-    return FIRST if tag == STABLE else tag if tag in PINS else BASE
+    if tag == LEGACY_STABLE:
+        return FIRST
+    if tag in STABLE_PATCHES:
+        return BASE
+    return tag if tag in PINS else BASE
 
 
 I18N = "apps/web/src/i18n/translations/"
@@ -61,8 +81,15 @@ def digest(path):
 
 
 def patch(tag):
-    path = ROOT / "patches" / f"t3code-{tag}-settings.1.patch"
-    if digest(path) != PINS[tag][1]:
+    if tag in PINS:
+        path = ROOT / "patches" / f"t3code-{tag}-settings.1.patch"
+        expected = PINS[tag][1]
+    elif tag in STABLE_PATCHES:
+        relative, expected = STABLE_PATCHES[tag]
+        path = ROOT / relative
+    else:
+        raise Review("No reviewed integration patch for " + tag)
+    if digest(path) != expected:
         raise Quarantine("Reviewed patch digest changed")
     return path
 
@@ -291,8 +318,24 @@ def overlay(work):
     for name, src in OVERLAY.items():
         dest = work / name
         dest.parent.mkdir(parents=True, exist_ok=True)
+        content = src.read_bytes()
+        # The mentions module moved between the two reviewed releases.
+        # Keep older nightlies and stable builds on the original web import.
+        if (
+            name == WEB + "roam/references.test.ts"
+            and (
+                work / "packages/client-runtime/src/composerEditor/mentions.ts"
+            ).is_file()
+            and not (work / (WEB + "composer-editor-mentions.ts")).is_file()
+        ):
+            legacy = b'from "../composer-editor-mentions"'
+            if content.count(legacy) != 1:
+                raise Review("Expected the original composer mentions import")
+            content = content.replace(
+                legacy, b'from "@t3tools/client-runtime/composer-editor/mentions"'
+            )
         with dest.open("xb") as out:
-            out.write(src.read_bytes())
+            out.write(content)
     git(work, "add", "--", *OVERLAY)
 
 
@@ -330,7 +373,7 @@ def apply(work, tag, baseline=None):
                         dest.read_text(),
                     )
                 )
-        if tag == STABLE:
+        if tag == LEGACY_STABLE:
             # 6145 already imports this hook for its MCP settings. Stable needs
             # the same import for useRoamAvailable but none of those MCP changes.
             name = WEB + "components/settings/useAvailableSettingsSearchItems.ts"
@@ -344,6 +387,13 @@ def apply(work, tag, baseline=None):
                 + dest.read_text()
             )
             git(work, "add", "--", name)
+        replaced = set()
+        if tag in STABLE_PATCHES:
+            stable_recipe = patch(tag)
+            replaced = paths(stable_recipe, 4)
+            if not replaced <= allowed:
+                raise Review("Stable patch exceeds its baseline")
+            git(work, "apply", "--index", str(stable_recipe))
         try:
             git(
                 work,
@@ -353,6 +403,7 @@ def apply(work, tag, baseline=None):
                 "--exclude=" + I18N + "*",
                 "--exclude=" + ROUTE,
                 *(["--exclude=" + COMPOSER] if base == BASE else []),
+                *("--exclude=" + path for path in sorted(replaced)),
                 str(recipe),
             )
         except Review as error:

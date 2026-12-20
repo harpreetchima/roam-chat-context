@@ -20,11 +20,11 @@ A local helper searches your Roam graphs (collections of notes) through Roam’s
 
 ## Before you start
 
-[Roam Chat Context 0.11.0](https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.11.0) supports two desktop configurations. [Existing graphs keep their permissions](#change-project-access) when you upgrade from 0.10.0.
+The source on this branch supports the following desktop configurations. [Existing graphs keep their permissions](#change-project-access) when you upgrade from 0.10.0.
 
 | Platform | Required T3 desktop | Frontend update checks |
 | --- | --- | --- |
-| [Apple silicon Mac](#macos-on-apple-silicon) | Signed **T3 Code (Beta)** stable **v0.1.16** in `/Applications` | Manual, for that exact build only |
+| [Apple silicon Mac](#macos-on-apple-silicon) | Signed **T3 Code (Beta)** stable **v0.1.16** or **v0.1.17** in `/Applications` | Manual, for that exact build only |
 | [Arch-family Linux x86-64](#linux-on-x86-64) | **T3 Code Nightly** and its matching `t3` CLI | Manual or optional daily timer |
 
 Use one Codex or Claude Code model in a local project’s main chat. The connector does not support Windows, Intel Macs, other macOS builds of T3, remote clients, phones, side chats or multi-model sends.
@@ -41,6 +41,8 @@ Choose a permanent folder you own. The helper runs from there at login. Extract 
 git clone --branch v0.11.0 https://github.com/harpreetchima/roam-chat-context.git ~/src/roam-chat-context
 cd ~/src/roam-chat-context
 ```
+
+For **T3 v0.1.17 on macOS**, use the current source on `main` instead of the 0.11.0 archive or tag. Omit `--branch v0.11.0` from the clone command.
 
 Follow the section for your platform. Run the connector scripts as your regular desktop user.
 
@@ -109,7 +111,7 @@ Click a resolved reference in a reply to **Copy text**, **Copy reference** or **
 
 ## Updates, recovery and removal
 
-Run `./nightly.sh check` on either platform. On macOS this checks only the supported stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.
+Run `./nightly.sh check` on either platform. On macOS this checks the exact installed stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.
 
 If the interface stops loading, choose **View → Restore Bundled Frontend**. This clears the folder selection. Follow [Mac recovery](SETUP.md#manual-checks-and-recovery-on-the-mac) or [Linux recovery](SETUP.md#when-a-nightly-changes) before selecting the folder again.
 

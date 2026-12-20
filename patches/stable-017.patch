@@ -1,0 +1,76 @@
+diff --git c/apps/web/package.json w/apps/web/package.json
+index 065bca228231ba645d97bffe8e243c5e872f0f37..3e69cf573892676522db919627f89112b458936c 100644
+--- c/apps/web/package.json
++++ w/apps/web/package.json
+@@ -64,6 +64,7 @@
+     "hast-util-to-jsx-runtime": "^2.3.6",
+     "heic-to": "^1.5.2",
+     "html-url-attributes": "^3.0.1",
++    "jose": "6.3.1",
+     "jszip": "catalog:",
+     "katex": "^0.18.2",
+     "lucide-react": "^0.564.0",
+diff --git c/apps/web/src/components/chat/TimelineUserMessageRow.tsx w/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+index 578079129275c9d7cf726177e220b7eba03a8d9d..efb62e1378e34a853c37c7a7f961bea2a86838fc 100644
+--- c/apps/web/src/components/chat/TimelineUserMessageRow.tsx
++++ w/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+@@ -1,3 +1,5 @@
++import { RoamInline } from "../../roam/Inline";
++import { readSnapshot } from "../../roam/references";
+ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
+ import { InlineAudioPreview } from "../files/InlineAudioPreview";
+@@ -900,6 +902,8 @@
+     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
+   };
+   const renderContextReference = (reference: ChatMarkdownContextReference) => {
++    const hit = readSnapshot(resolvedContext.recordsById.get(reference.contextId));
++    if (hit) return <RoamInline hit={hit} />;
+     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
+       return null;
+diff --git c/apps/web/src/composer-logic.ts w/apps/web/src/composer-logic.ts
+index 74021e8d190de323aad06ed71b1589ab09419bac..19ea577da5694acd00fb5c5196348fd55fb4e7f6 100644
+--- c/apps/web/src/composer-logic.ts
++++ w/apps/web/src/composer-logic.ts
+@@ -11,7 +11,10 @@
+   serializeAssistantCitation,
+   withAssistantCitationComment,
+ } from "@t3tools/shared/assistantCitations";
+-import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
++import {
++  detectComposerTrigger,
++  type ComposerTrigger as StandardTrigger,
++} from "@t3tools/shared/composerTrigger";
+ import {
+   splitPromptIntoComposerSegments,
+   type ComposerPromptSegment,
+@@ -23,11 +26,9 @@
+   type ShortcutMatchContext,
+ } from "./keybindings";
+ 
+-export {
+-  detectComposerTrigger,
+-  type ComposerTrigger,
+-  type ComposerTriggerKind,
+-} from "@t3tools/shared/composerTrigger";
++export { detectComposerTrigger };
++export type ComposerTriggerKind = StandardTrigger["kind"] | "roam-page" | "roam-block";
++export type ComposerTrigger = Omit<StandardTrigger, "kind"> & { kind: ComposerTriggerKind };
+ export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "fork";
+ export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
+ 
+diff --git c/pnpm-lock.yaml w/pnpm-lock.yaml
+index 51b95565d4434b2e5a0828815f1a7893481ce4c2..1841f315b27f8f5a899e1dd39a3d1573c723a14e 100644
+--- c/pnpm-lock.yaml
++++ w/pnpm-lock.yaml
+@@ -1496,6 +1496,9 @@
+       html-url-attributes:
+         specifier: ^3.0.1
+         version: 3.0.1
++      jose:
++        specifier: 6.3.1
++        version: 6.3.1
+       jszip:
+         specifier: 'catalog:'
+         version: 3.10.1

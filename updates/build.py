@@ -15,6 +15,8 @@ from source import (
     OVERLAY,
     ROOT,
     ROUTE,
+    STABLE,
+    STABLE_PATCHES,
     Quarantine,
     Retry,
     Review,
@@ -40,6 +42,22 @@ LIVE = (
     / "roam-chat-context-frontend"
 )
 RECIPE = "roam-chat-context.1"
+MAC_TESTS = {
+    "v0.1.16": {
+        "files": "Test Files  12 passed (12)",
+        "queued": "useQueuedRunEdit.browser.test.tsx (19 tests)",
+        "chat": "ChatView.browser.test.tsx (20 tests)",
+        "markdown": "ChatMarkdown.browser.test.tsx (70 tests)",
+        "web": 262,
+    },
+    "v0.1.17": {
+        "files": "Test Files  12 passed (12)",
+        "queued": "useQueuedRunEdit.browser.test.tsx (21 tests)",
+        "chat": "ChatView.browser.test.tsx (28 tests)",
+        "markdown": "ChatMarkdown.browser.test.tsx (110 tests)",
+        "web": 310,
+    },
+}
 
 
 def regular(root, rel):
@@ -85,7 +103,7 @@ def select_electron(work):
     return dest
 
 
-def evidence(log):
+def evidence(log, tag=None):
     text = re.sub(r"\x1b\[[0-9;]*[mK]", "", log.read_text(errors="replace"))
     markers = [
         "PASS isolated macOS network and files"
@@ -105,12 +123,14 @@ def evidence(log):
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        # Stable 0.1.16 predates four nightly tests. Require its exact inventory.
+        expected = MAC_TESTS.get(tag or STABLE)
+        if expected is None:
+            raise Review("No reviewed macOS test inventory for " + str(tag))
         markers += [
-            "Test Files  12 passed (12)",
-            "useQueuedRunEdit.browser.test.tsx (19 tests)",
-            "ChatView.browser.test.tsx (20 tests)",
-            "ChatMarkdown.browser.test.tsx (70 tests)",
+            expected["files"],
+            expected["queued"],
+            expected["chat"],
+            expected["markdown"],
             "roam/references.test.ts (11 tests)",
         ]
     suites = re.findall(r"Tests\s+(\d+) passed \((\d+)\)", text)
@@ -122,7 +142,7 @@ def evidence(log):
         or any(a != b for a, b in suites)
         or int(suites[0][0]) < 6
         or (
-            int(suites[1][0]) != 262
+            int(suites[1][0]) != expected["web"]
             if sys.platform == "darwin"
             else int(suites[1][0]) < 266
         )
@@ -141,6 +161,8 @@ def fingerprint(tag):
     # Bind work to the reviewed source and tests, not to unrelated Git edits.
     sha = hashlib.sha256((RECIPE + sys.platform).encode())
     files = [patch(baseline_for(tag)), ROOT / "package-lock.json"]
+    if tag in STABLE_PATCHES:
+        files.append(patch(tag))
     for folder in ["updates", "checks", "helper"]:
         files.extend(
             sorted(
@@ -212,7 +234,7 @@ def build(work, tag, sha, inputs, log, progress):
         out.write(identity)
     progress("verifying")
     step("verify", work, log)
-    result = evidence(log)
+    result = evidence(log, tag)
     if any(digest(regular(work, name)) != value for name, value in protected.items()):
         raise Review("Unexpected source changes during verification")
     changed = set(regular(work, ".git/changed").read_text().splitlines())

@@ -22,7 +22,7 @@ from source import (
     NIGHTLY,
     ROOT,
     SHA,
-    STABLE,
+    STABLES,
     TAG,
     Quarantine,
     Retry,
@@ -74,7 +74,7 @@ def release(item, *, stable=False):
     tag = item.get("tag_name", "")
     if not (
         isinstance(tag, str)
-        and (tag == STABLE if stable else NIGHTLY.fullmatch(tag))
+        and (tag in STABLES if stable else NIGHTLY.fullmatch(tag))
         and item.get("prerelease") is (not stable)
         and item.get("draft") is False
         and item.get("published_at")
@@ -84,7 +84,7 @@ def release(item, *, stable=False):
     if item.get("url") != API + "/" + str(item["id"]):
         raise Review("Unexpected release repository")
     commit = item.get("target_commitish", "")
-    if stable and commit != COMMITS[STABLE]:
+    if stable and commit != COMMITS[tag]:
         raise Quarantine("Stable release source changed")
     return {
         "tag": tag,
@@ -98,7 +98,7 @@ def by_tag(tag):
     if not TAG.fullmatch(tag):
         raise Review("An exact release tag is required")
     item, _ = request("/tags/" + tag)
-    meta = release(item, stable=tag == STABLE)
+    meta = release(item, stable=tag in STABLES)
     if not meta or meta["tag"] != tag:
         raise Review("Not a published T3 release")
     return meta, item
@@ -165,7 +165,7 @@ def discover(db, installed, fetch=request):
 def installed_tag():
     if sys.platform == "darwin":
         macos.desktop()
-        return STABLE
+        return macos.desktop_tag()
     info = subprocess.run(
         ["t3", "--version"], check=False, capture_output=True, text=True, timeout=35
     )
@@ -315,7 +315,7 @@ def finish(work, info, log, app, automatic):
     tag = info["tag"]
     if (
         build.fingerprint(tag) != info["sourceDigest"]
-        or build.evidence(log) != info["checks"]
+        or build.evidence(log, tag) != info["checks"]
         or digest(build.regular(work, ".git/frontend.patch")) != info["patchSha256"]
     ):
         raise Quarantine("Verification receipt changed before publication")
@@ -547,7 +547,7 @@ def main():
     os.umask(0o077)
     if hasattr(args, "tag") and not TAG.fullmatch(args.tag):
         parser.error("Use the full release tag")
-    if hasattr(args, "tag") and (sys.platform == "darwin") != (args.tag == STABLE):
+    if hasattr(args, "tag") and (sys.platform == "darwin") != (args.tag in STABLES):
         parser.error("Unsupported release for this platform")
     STATE.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)

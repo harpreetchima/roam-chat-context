@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from build import regular
-from source import ROOT, SHA, STABLE, TAG, Quarantine, Review, digest, parse
+from source import ROOT, SHA, STABLES, TAG, Quarantine, Review, digest, parse
 
 HEX = re.compile("[a-f0-9]{64}")
 
@@ -34,13 +34,15 @@ def atomic(path, value):
 
 def loader(name):
     # Keep the trusted Linux entry byte-identical. On macOS allow only the
-    # one reviewed stable tag, before even requesting a pointer.
+    # reviewed stable tags, before even requesting a pointer.
     contents = (ROOT / "updates" / name).read_bytes()
     if name == "loader.js" and sys.platform == "darwin":
         check = b"!nightly.test(tag)"
         if contents.count(check) != 1:
             raise Review("Review desktop version guard")
-        contents = contents.replace(check, f'tag !== "{STABLE}"'.encode())
+        contents = contents.replace(
+            check, ("!" + json.dumps(STABLES) + ".includes(tag)").encode()
+        )
     return contents
 
 

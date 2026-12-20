@@ -187,6 +187,28 @@ class Changes(unittest.TestCase):
                 s.overlay(work)
             self.assertFalse((work / "client.ts").exists())
 
+    def test_legacy_stable_gets_its_composer_mentions_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            s.git(work, "init", "-q")
+            s.overlay(work)
+            test = (work / "apps/web/src/roam/references.test.ts").read_text()
+            self.assertIn('from "../composer-editor-mentions"', test)
+            self.assertNotIn("@t3tools/client-runtime/composer-editor/mentions", test)
+
+    def test_new_composer_mentions_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            s.git(work, "init", "-q")
+            module = work / "packages/client-runtime/src/composerEditor/mentions.ts"
+            module.parent.mkdir(parents=True)
+            module.touch()
+            s.overlay(work)
+            test = (work / "apps/web/src/roam/references.test.ts").read_text()
+            self.assertIn(
+                'from "@t3tools/client-runtime/composer-editor/mentions"', test
+            )
+
     def test_nested_tsx_change_invalidates_ready_build(self):
         import build
 
@@ -251,6 +273,8 @@ class Changes(unittest.TestCase):
     def test_pinned_patches_and_incomplete_tests(self):
         for tag in (s.BASE, s.FIRST):
             self.assertEqual(len(s.paths(s.patch(tag), 32)), 32)
+        self.assertEqual(s.baseline_for(s.STABLE), s.BASE)
+        self.assertLess(s.paths(s.patch(s.STABLE), 4), s.paths(s.patch(s.BASE), 32))
         with tempfile.TemporaryDirectory() as temp:
             log = Path(temp) / "log"
             log.write_text("PASS complete verification")
