@@ -4,7 +4,7 @@ For a first installation and graph access, follow the [README](README.md). Run c
 
 ## macOS on Apple silicon
 
-Roam Chat Context 0.11.0 requires the signed **/Applications/T3 Code (Beta).app** stable v0.1.16 on arm64. It checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the [pinned release](https://github.com/pingdotgg/t3code/tree/v0.1.16). The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
+The macOS installer requires the signed **/Applications/T3 Code (Beta).app** stable v0.1.16 or v0.1.17 on arm64. It checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the matching release ([v0.1.16](https://github.com/pingdotgg/t3code/tree/v0.1.16) or [v0.1.17](https://github.com/pingdotgg/t3code/tree/v0.1.17)). The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
 
 Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, two builds, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
 
@@ -21,17 +21,23 @@ Use `./install.sh --prepare-only` before installation to stage and verify withou
 
 The installer starts a per-user helper at login. It leaves your live frontend selection alone. **Save your drafts** before switching. In T3 choose **View → Use Custom Frontend…**, paste the printed path (normally `~/.local/share/roam-chat-context-frontend`) and choose **Trust and Use** if you trust the code. This reloads the window and replaces any earlier selection. Open **Settings → Roam Research** and follow [Connect a graph](README.md#connect-a-graph). Run `./roam.sh connect` locally to display the one-time code. Enter a read-only key only in Settings.
 
+### Upgrading from the v0.1.16-only loader
+
+The loader now recognizes both reviewed versions. The installer refuses to overwrite a different trusted loader. If you already installed the previous release, save your drafts, choose **View → Restore Bundled Frontend** and quit T3. Keep the helper checkout in its original location and update its source. Move the old frontend folder (`~/.local/share/roam-chat-context-frontend` by default) to a fresh backup location. If you previously used `--prepare-only`, also move the old staging folder (`~/.local/state/roam-chat-context-updater/prepared` by default) aside. Reinstall, verify the version below and select the freshly built folder. Keep your graph settings and Keychain entries in place.
+
 ### Manual checks and recovery on the Mac
+
+Use the exact installed version in the commands below. Substitute `v0.1.16` if you still run that release.
 
 ```bash
 ./roam.sh status
 ./nightly.sh status
-./nightly.sh verify-live v0.1.16
+./nightly.sh verify-live v0.1.17
 ./nightly.sh check --dry-run
 ./nightly.sh check
 ```
 
-The historical `nightly.sh` name applies on both platforms. On macOS, checks run only on demand for the pinned stable release. “Automatic activation” in status means publishing a verified build to the managed folder after a manual check. The Mac has no update timer. T3 can reload a watched folder when it changes, so save drafts before publishing. Use `./nightly.sh manual` to stage only, then `./nightly.sh auto` to publish. To go back to a previously verified same-version build, run `./nightly.sh rollback v0.1.16` when a backup exists.
+The historical `nightly.sh` name applies on both platforms. On macOS, checks run only on demand for the installed stable release. “Automatic activation” in status means publishing a verified build to the managed folder after a manual check. The Mac has no update timer. T3 can reload a watched folder when it changes, so save drafts before publishing. Use `./nightly.sh manual` to stage only, then `./nightly.sh auto` to publish. To go back to a previously verified same-version build, run `./nightly.sh rollback v0.1.17` when a backup exists.
 
 For an unsupported app version or failed integrity check, choose **View → Restore Bundled Frontend** and wait for a reviewed matching port. The loader tries a verified previous build for the same version and otherwise offers bundled recovery. Re-select the managed folder after recovery. Leave signature, version and sandbox checks enabled.
 

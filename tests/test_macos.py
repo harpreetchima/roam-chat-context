@@ -1,5 +1,6 @@
 """Synthetic macOS fixtures. Never contact launchd, a real profile or Keychain."""
 
+import json
 import plistlib
 import sys
 import tempfile
@@ -18,28 +19,36 @@ import source
 
 class Desktop(unittest.TestCase):
     def test_pinned_stable_release_separate_from_nightly_feed(self):
-        release = {
-            "tag_name": source.STABLE,
-            "id": 42,
-            "url": nightly.API + "/42",
-            "prerelease": False,
-            "draft": False,
-            "published_at": "2026-12-12T12:02:00Z",
-            "target_commitish": source.COMMITS[source.STABLE],
-        }
-        self.assertIsNone(nightly.release(release))
-        self.assertEqual(nightly.release(release, stable=True)["tag"], source.STABLE)
-        self.assertEqual(source.baseline_for(source.STABLE), source.FIRST)
-        self.assertIsNone(nightly.release({**release, "prerelease": True}, stable=True))
-        with self.assertRaises(source.Quarantine):
-            nightly.release({**release, "target_commitish": "b" * 40}, stable=True)
-        with (
-            patch.object(
-                source, "git", return_value="a" * 40 + "\trefs/tags/v0.1.16\n"
-            ),
-            self.assertRaises(source.Quarantine),
-        ):
-            source.resolve(source.STABLE)
+        for index, tag in enumerate(source.STABLES):
+            release = {
+                "tag_name": tag,
+                "id": 42 + index,
+                "url": nightly.API + "/" + str(42 + index),
+                "prerelease": False,
+                "draft": False,
+                "published_at": "2026-12-12T12:02:00Z",
+                "target_commitish": source.COMMITS[tag],
+            }
+            self.assertIsNone(nightly.release(release))
+            self.assertEqual(nightly.release(release, stable=True)["tag"], tag)
+            self.assertEqual(
+                source.baseline_for(tag),
+                source.FIRST if tag == source.LEGACY_STABLE else source.BASE,
+            )
+            self.assertIsNone(
+                nightly.release({**release, "prerelease": True}, stable=True)
+            )
+            with self.assertRaises(source.Quarantine):
+                nightly.release({**release, "target_commitish": "b" * 40}, stable=True)
+            with (
+                patch.object(
+                    source,
+                    "git",
+                    return_value="a" * 40 + "\trefs/tags/" + tag + "\n",
+                ),
+                self.assertRaises(source.Quarantine),
+            ):
+                source.resolve(tag)
 
     @patch("sys.platform", "darwin")
     def test_manual_dry_run_does_not_discover_other_releases(self):
@@ -59,7 +68,8 @@ class Desktop(unittest.TestCase):
 
     def test_loader_version_guard_is_platform_specific(self):
         with patch("sys.platform", "darwin"):
-            self.assertIn(b'tag !== "v0.1.16"', publish.loader("loader.js"))
+            guard = ("!" + json.dumps(source.STABLES) + ".includes(tag)").encode()
+            self.assertIn(guard, publish.loader("loader.js"))
         with patch("sys.platform", "linux"):
             self.assertEqual(
                 publish.loader("loader.js"), (ROOT / "updates/loader.js").read_bytes()
@@ -72,36 +82,38 @@ class Desktop(unittest.TestCase):
             bundle = app / "Contents"
             bundle.mkdir()
             plist = bundle / "Info.plist"
-            plist.write_bytes(
-                plistlib.dumps(
-                    {
-                        "CFBundleShortVersionString": "0.1.16",
-                        "CFBundleExecutable": "Fixture",
-                    }
-                )
-            )
             ok = Mock(returncode=0)
             failed = Mock(returncode=1)
-            with (
-                patch.object(macos, "APP", app),
-                patch.object(macos, "digest", return_value=macos.ASAR) as digest,
-                patch("subprocess.run") as run,
-            ):
-                for sequence in (
-                    [failed],
-                    [ok, failed],
-                    [ok, ok, Mock(returncode=0, stdout="t3 v0.1.17")],
-                ):
-                    run.side_effect = sequence
-                    with self.assertRaises(source.Quarantine):
-                        macos.desktop()
-                run.side_effect = [ok, ok]
-                digest.return_value = "0" * 64
-                with self.assertRaises(source.Quarantine):
-                    macos.desktop()
-                run.reset_mock()
+            with patch.object(macos, "APP", app), patch("subprocess.run") as run:
+                for tag in source.STABLES:
+                    plist = app / "Contents" / "Info.plist"
+                    plist.write_bytes(
+                        plistlib.dumps(
+                            {
+                                "CFBundleShortVersionString": tag.removeprefix("v"),
+                                "CFBundleExecutable": "Fixture",
+                            }
+                        )
+                    )
+                    with patch.object(
+                        macos, "digest", return_value=macos.ASARS[tag]
+                    ) as digest:
+                        wrong = next(other for other in source.STABLES if other != tag)
+                        for sequence in (
+                            [failed],
+                            [ok, failed],
+                            [ok, ok, Mock(returncode=0, stdout="t3 " + wrong)],
+                        ):
+                            run.side_effect = sequence
+                            with self.assertRaises(source.Quarantine):
+                                macos.desktop()
+                        run.side_effect = [ok, ok]
+                        digest.return_value = "0" * 64
+                        with self.assertRaises(source.Quarantine):
+                            macos.desktop()
+                    run.reset_mock()
                 plist.write_bytes(
-                    plistlib.dumps({"CFBundleShortVersionString": "0.1.17"})
+                    plistlib.dumps({"CFBundleShortVersionString": "0.1.18"})
                 )
                 with self.assertRaises(source.Review):
                     macos.desktop()
