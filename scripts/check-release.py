@@ -24,23 +24,15 @@ TOP = {
     "package.json",
     "package-lock.json",
 }
-# Only ship the two picker packages and their synthetic test inputs. In
+# Only ship the Tern picker and its synthetic test inputs. In
 # particular, leave generated SDK declarations and local app settings out.
-PICKERS = {
+TERN_PICKER = {
     "integrations/tern/README.md",
     "integrations/tern/plugin.toml",
     "integrations/tern/host.luau",
     "integrations/tern/window.luau",
     "integrations/tern/test/picker.test.mjs",
     "integrations/tern/test/fixtures/fake-roam-picker.mjs",
-    "integrations/herdr/README.md",
-    "integrations/herdr/keys.json",
-    "integrations/herdr/mods/roam-picker/main.js",
-    "integrations/herdr/mods/roam-picker/lib.js",
-    "integrations/herdr/mods/roam-picker/mod.json",
-    "integrations/herdr/test/picker.test.mjs",
-    "integrations/herdr/test/fixtures/search.json",
-    "integrations/herdr/test/fixtures/resolve.json",
 } | {
     f"integrations/tern/test/fixtures/{action}-{kind}.json"
     for action in ("search", "resolve")
@@ -98,7 +90,7 @@ def audit():
                 or entry.size > 1024**2
                 or (
                     entry.name not in TOP
-                    and entry.name not in PICKERS
+                    and entry.name not in TERN_PICKER
                     and (
                         path.suffix not in SOURCE.get(path.parts[0], set())
                         or any(
