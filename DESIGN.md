@@ -421,6 +421,8 @@ The user chooses when to install and trust the folder. Keep a verified installat
 
 ### Progress and decisions
 
+**Linux Nightly 6504.** The [6504 patch](patches/t3code-v0.1.18-nightly.20261220.6504-settings.1.patch) targets [67ee179](https://github.com/pingdotgg/t3code/commit/67ee179b5bcfe8d8110bb62283f41c4f1304204d). It preserves the upstream `/fork` command, provider skill types, read-aloud offsets and workspace dependency versions. Reference tests use the shared composer mentions module. [Source selection](updates/source.py) keeps earlier builds on their previous baselines. A clean Linux preparation passed 313 web tests, 23 helper tests and six provider replays. The packaged AppImage loaded and reloaded the exact build, paired a disposable profile and checked project access with synthetic graphs.
+
 **December 19, 2026 · [0.11.0](CHANGELOG.md).** [PR #1](https://github.com/harpreetchima/roam-chat-context/pull/1) records the verification results for Apple silicon with T3 stable v0.1.16 and Linux x86-64 with T3 Nightly 6373.
 
 **Local project defaults.** The helper and desktop share [the project access check](helper/access.ts). A new graph defaults to one local environment and an initially empty exclusion list. Individual grants remain available when the default is off. Old catalogs without the new field keep their explicit grants, including an empty list. Exclusions are stored separately so an older helper cannot mistake them for grants. The desktop resolves sessions lazily for new projects and still reads the previous cache format. The helper rechecks every read and invalidates outstanding requests when the policy changes. Each build now contains 32 patched paths and 11 shared source files.

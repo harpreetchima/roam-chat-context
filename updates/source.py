@@ -19,8 +19,14 @@ TAG = re.compile(NIGHTLY.pattern + "|" + "|".join(map(re.escape, MAC_TAGS)))
 SHA = re.compile("[a-f0-9]{40}")
 FIRST = "v0.1.17-nightly.20261213.6145"
 BASE = "v0.1.17-nightly.20261217.6360"
+NIGHTLY_6504 = "v0.1.18-nightly.20261220.6504"
 # Only reviewed inputs belong here. A newly built diff never becomes the next baseline.
 PINS = {
+    NIGHTLY_6504: (
+        "67ee179b5bcfe8d8110bb62283f41c4f1304204d",
+        "d901869efb76bba361648e9b76225d784a8168a541f838e4888768d59d9658b3",
+        "6.3.1",
+    ),
     STABLE_17: (
         "7d83e0cad934e53da313b1e4e410695d9706669d",
         "a9c8c92341955a5f619f68a2f48c13e1118f1fb167b5fed8825ec3e77c54bcf8",
@@ -41,8 +47,19 @@ COMMITS = {tag: pin[0] for tag, pin in PINS.items()}
 COMMITS[STABLE] = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
 
 
+def nightly_key(tag):
+    date, build = tag.rsplit(".", 2)[1:]
+    return date, int(build)
+
+
 def baseline_for(tag):
-    return FIRST if tag == STABLE else tag if tag in PINS else BASE
+    if tag in PINS:
+        return tag
+    if tag == STABLE:
+        return FIRST
+    if NIGHTLY.fullmatch(tag) and nightly_key(tag) >= nightly_key(NIGHTLY_6504):
+        return NIGHTLY_6504
+    return BASE
 
 
 I18N = "apps/web/src/i18n/translations/"
@@ -289,6 +306,7 @@ OVERLAY[WEB + "roam/token.ts"] = ROOT / "helper/token.ts"
 
 
 def overlay(work, tag=None):
+    shared_mentions = tag and baseline_for(tag) in (STABLE_17, NIGHTLY_6504)
     # Check every destination before creating anything. Never replace an upstream file.
     for name, src in OVERLAY.items():
         dest = work / name
@@ -301,7 +319,7 @@ def overlay(work, tag=None):
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("xb") as out:
             data = src.read_bytes()
-            if name == WEB + "roam/references.test.ts" and tag == STABLE_17:
+            if name == WEB + "roam/references.test.ts" and shared_mentions:
                 old = b'from "../composer-editor-mentions"'
                 if (
                     data.count(old) != 1
@@ -329,6 +347,7 @@ def apply(work, tag, baseline=None):
     if base == tag:
         git(work, "apply", "--index", str(recipe))
     else:
+        merge_editor = base in (BASE, NIGHTLY_6504)
         locales = {f for f in allowed if f.startswith(I18N)}
         if set(git(work, "ls-files", I18N).splitlines()) != locales:
             raise Review("Locale set changed")
@@ -336,7 +355,7 @@ def apply(work, tag, baseline=None):
             env = {"GIT_INDEX_FILE": temp + "/base"}
             git(work, "read-tree", PINS[base][0], env=env)
             git(work, "apply", "--cached", str(recipe), env=env)
-            if base == BASE:
+            if merge_editor:
                 merge_composer(work, base, env, temp)
             for f in sorted(locales):
                 dest = work / f
@@ -371,7 +390,7 @@ def apply(work, tag, baseline=None):
                 "--3way",
                 "--exclude=" + I18N + "*",
                 "--exclude=" + ROUTE,
-                *(["--exclude=" + COMPOSER] if base == BASE else []),
+                *(["--exclude=" + COMPOSER] if merge_editor else []),
                 str(recipe),
             )
         except Review as error:

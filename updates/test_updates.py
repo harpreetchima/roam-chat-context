@@ -173,15 +173,26 @@ class Changes(unittest.TestCase):
             for name, src in s.OVERLAY.items():
                 self.assertEqual((work / name).read_bytes(), src.read_bytes())
 
-    def test_stable_mentions_import_is_scoped_to_the_correct_version(self):
+    def test_baseline_and_mentions_import_follow_the_release(self):
         name = s.WEB + "roam/references.test.ts"
-        for tag in (s.FIRST, s.BASE, *s.MAC_TAGS):
+        for tag, base in (
+            (s.STABLE, s.FIRST),
+            (s.STABLE_17, s.STABLE_17),
+            (s.FIRST, s.FIRST),
+            (s.BASE, s.BASE),
+            ("v0.1.17-nightly.20261217.6373", s.BASE),
+            ("v0.1.18-nightly.20261219.6491", s.BASE),
+            (s.NIGHTLY_6504, s.NIGHTLY_6504),
+            ("v0.1.18-nightly.20261220.10000", s.NIGHTLY_6504),
+            ("v0.1.19-nightly.20261221.1", s.NIGHTLY_6504),
+        ):
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(s.baseline_for(tag), base)
                 work = Path(tmp).resolve()
                 s.git(work, "init", "-q")
                 s.overlay(work, tag)
                 expected = s.OVERLAY[name].read_text()
-                if tag == s.STABLE_17:
+                if base in (s.STABLE_17, s.NIGHTLY_6504):
                     expected = expected.replace(
                         '"../composer-editor-mentions"',
                         '"@t3tools/client-runtime/composer-editor/mentions"',
@@ -267,7 +278,7 @@ class Changes(unittest.TestCase):
                 s.wrap_editor(bad)
 
     def test_pinned_patches_and_incomplete_tests(self):
-        for tag in (s.BASE, s.FIRST):
+        for tag in s.PINS:
             self.assertEqual(len(s.paths(s.patch(tag), 32)), 32)
         with tempfile.TemporaryDirectory() as temp:
             log = Path(temp) / "log"
