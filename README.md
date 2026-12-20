@@ -112,6 +112,8 @@ Use `[[` to search page titles. Results from different graphs appear together. T
 
 Click a resolved reference in a reply to **Copy text**, **Copy reference** or **Open in Roam**. **Current in Roam** marks text fetched for display after the reply finished. That lookup leaves the model’s earlier input unchanged.
 
+**Open in Roam** and labeled links such as `[Venue notes](roam://#/app/Demo/page/TEST-0001)` open the exact page or block in Roam Desktop. Use the graph name and the destination’s UID, including for blocks. This works for Cloud graphs too. The paired helper asks your operating system to open the link when you click it. If the request fails, choose **Open in browser** to use the web version. Ordinary HTTPS links keep their usual behavior.
+
 ## Updates, recovery and removal
 
 Run `./nightly.sh check` on either platform. On macOS this checks only the installed stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.

@@ -24,22 +24,22 @@ NIGHTLY_6504 = "v0.1.18-nightly.20261220.6504"
 PINS = {
     NIGHTLY_6504: (
         "67ee179b5bcfe8d8110bb62283f41c4f1304204d",
-        "d901869efb76bba361648e9b76225d784a8168a541f838e4888768d59d9658b3",
+        "d7943beed67162dc92c951dbd0bf14a48545c2a03805419fe722ddc2a1d4eec6",
         "6.3.1",
     ),
     STABLE_17: (
         "7d83e0cad934e53da313b1e4e410695d9706669d",
-        "a9c8c92341955a5f619f68a2f48c13e1118f1fb167b5fed8825ec3e77c54bcf8",
+        "3721691fcdfa8a77b563bf2c49bfdbc50f67da4f849994d711c33845d01f16f3",
         "6.3.1",
     ),
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "12b05e95174bc154293d5b9846de157fcf3397f76b64a5971f7e5f9d2636af82",
+        "a639377719dc7631fc716c2b966c2acfaf17665143ed88dc08c9855a35136569",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "61c23509e630d262e8a01b911a2ea37c07b0f647c0b370a93cf3f0ad6eaea802",
+        "38b36c7c36c4d4eaebdc5f7300fe9b37fc852e0129002f9a5666871ac2e4c139",
         "6.3.1",
     ),
 }
@@ -200,7 +200,7 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=44):
+def paths(recipe, count=45):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
     if len(files) != count or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
@@ -336,7 +336,7 @@ def overlay(work, tag=None):
 def apply(work, tag, baseline=None):
     base = baseline or baseline_for(tag)
     recipe = patch(base)
-    allowed = paths(recipe, 32)
+    allowed = paths(recipe, 33)
     if allowed.intersection(OVERLAY):
         raise Review("Integration patch overlaps the source overlay")
     if (

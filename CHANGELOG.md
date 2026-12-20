@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Open labeled `roam://#/app/<graph>/page/<uid>` links and **Open in Roam** citations in Roam Desktop. A failed launch offers a browser link.
 - Support [T3 Code Nightly 6504](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261220.6504) on Linux. The updater uses this patch as its starting point for later nightlies and verifies each build separately.
 - Approve a new T3 profile from **Settings → Roam Research → Connect this device**. Manual pairing remains available for recovery and replacement, with separate guidance for malformed and expired codes ([#5](https://github.com/harpreetchima/roam-chat-context/issues/5)).
 - Use one graph form for **Cloud** and **Desktop**. T3 previews the destination and saves a label after verification. Desktop requests bypass environment proxies, refuse redirects and never fall back to Cloud. Based on [@salmonumbrella’s contribution](https://github.com/harpreetchima/roam-chat-context/pull/7) for [#6](https://github.com/harpreetchima/roam-chat-context/issues/6).

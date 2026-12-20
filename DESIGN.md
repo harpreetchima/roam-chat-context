@@ -421,6 +421,8 @@ The user chooses when to install and trust the folder. Keep a verified installat
 
 ### Progress and decisions
 
+**Roam Desktop links.** T3 filters custom URL schemes during Markdown sanitization and again in the desktop shell. The web patch records a validated graph name and UID as Markdown node data before sanitization. It leaves both URL policies intact. A trusted click or keyboard activation calls the paired helper, which validates both fields, builds the fixed `roam://#/app/<graph>/page/<uid>` destination and runs `gio open` on Linux or `open` on macOS without a shell. Navigation reads no graph content and grants no project access. Roam Desktop controls access to the destination. The additional Markdown parser change brings the patch to 33 upstream files plus 12 connector files.
+
 **Linux Nightly 6504.** The [6504 patch](patches/t3code-v0.1.18-nightly.20261220.6504-settings.1.patch) targets [67ee179](https://github.com/pingdotgg/t3code/commit/67ee179b5bcfe8d8110bb62283f41c4f1304204d). It preserves the upstream `/fork` command, provider skill types, read-aloud offsets and workspace dependency versions. Reference tests use the shared composer mentions module. [Source selection](updates/source.py) keeps earlier builds on their previous baselines. A clean Linux preparation passed 313 web tests, 23 helper tests and six provider replays. The packaged AppImage loaded and reloaded the exact build, paired a disposable profile and checked project access with synthetic graphs.
 
 **December 19, 2026 · [0.11.0](CHANGELOG.md).** [PR #1](https://github.com/harpreetchima/roam-chat-context/pull/1) records the verification results for Apple silicon with T3 stable v0.1.16 and Linux x86-64 with T3 Nightly 6373.

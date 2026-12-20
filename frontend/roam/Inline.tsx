@@ -6,20 +6,62 @@ import {
   useEffect,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { readThreadShell, readThreadTurnItems } from "../state/entities";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
 import { Button } from "../components/ui/button";
 import { lookup, scopeOf, sessionFor, subscribe } from "./client";
+import { openRoam } from "./transport";
 import {
   rawFor,
   readSnapshot,
   literalReferences,
   urlFor,
+  type RoamDestination,
   type RoamHit,
   type Session,
 } from "./references";
+
+export function RoamLink({
+  target,
+  children,
+  className,
+}: {
+  target: RoamDestination;
+  children: ReactNode;
+  className?: string | undefined;
+}) {
+  const gt = useGT();
+  const [failed, setFailed] = useState(false);
+  const { graph, uid } = target;
+  const href = `roam://#/app/${graph}/page/${uid}`;
+  const activate = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || event.button > 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.isTrusted) return;
+    setFailed(false);
+    void openRoam(graph, uid).catch(() => setFailed(true));
+  };
+  return (
+    <>
+      <a className={className} href={href} onClick={activate} onAuxClick={activate}>
+        {children}
+      </a>
+      {failed ? (
+        <span role="alert">
+          {" "}
+          {gt`Roam is unavailable. Check the connector.`}{" "}
+          <a className="underline" href={urlFor(target)} target="_blank" rel="noreferrer">
+            {gt`Open in browser`}
+          </a>
+        </span>
+      ) : null}
+    </>
+  );
+}
 
 export function RoamInline({ hit, current = false }: { hit: RoamHit; current?: boolean }) {
   const gt = useGT();
@@ -67,9 +109,9 @@ export function RoamInline({ hit, current = false }: { hit: RoamHit; current?: b
           <Button type="button" variant="ghost" size="xs" onClick={() => void copy(text)}>
             <T>Copy text</T>
           </Button>
-          <a className="underline" href={urlFor(hit)} target="_blank" rel="noreferrer">
+          <RoamLink className="underline" target={hit}>
             <T>Open in Roam</T>
-          </a>
+          </RoamLink>
           <span role="status">{copied}</span>
         </div>
       </PopoverPopup>

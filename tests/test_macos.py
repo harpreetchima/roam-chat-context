@@ -61,8 +61,8 @@ class Desktop(unittest.TestCase):
         import build
 
         for tag, other, total, queued, chat, markdown in [
-            (source.STABLE, source.STABLE_17, 262, 19, 20, 70),
-            (source.STABLE_17, source.STABLE, 310, 21, 28, 110),
+            (source.STABLE, source.STABLE_17, 263, 19, 20, 71),
+            (source.STABLE_17, source.STABLE, 311, 21, 28, 111),
         ]:
             with self.subTest(tag=tag), patch("sys.platform", "darwin"):
                 self.assertTrue(source.TAG.fullmatch(tag))

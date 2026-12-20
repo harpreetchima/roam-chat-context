@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { decodeProtectedHeader } from "jose";
 import { atomic, type Catalog } from "./catalog.ts";
 import { validScope } from "./access.ts";
-import { Failure } from "./roam.ts";
+import { Failure, validName, validUid } from "./roam.ts";
 import { requireInput } from "./input.ts";
 import { importSecret, secret, seal, open, type Identity } from "./wire.ts";
 
@@ -18,6 +18,7 @@ export async function listenV2(
     port: number;
     development?: boolean;
     approve?: Approve;
+    openRoam?: (uri: string, signal: AbortSignal) => Promise<void>;
     ttl?: number;
     onCode?: (value: string | null) => void;
   },
@@ -85,6 +86,14 @@ export async function listenV2(
       return info;
     }
     if (identity === device) {
+      if (body.action === "open-roam") {
+        const { graph, uid } = body;
+        requireInput(typeof graph === "string" && validName(graph) && validUid(uid));
+        if (!options.openRoam) throw new Failure(503, "unavailable");
+        signal.throwIfAborted();
+        await options.openRoam(`roam://#/app/${graph}/page/${uid}`, signal);
+        return {};
+      }
       if (body.action === "session") {
         const { scope } = body;
         requireInput(validScope(scope));

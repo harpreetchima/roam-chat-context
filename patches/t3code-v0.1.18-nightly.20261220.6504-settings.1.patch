@@ -11,21 +11,56 @@ index 153c7bcdf4c5c40706b729b235a7f73cae641028..b7a4517e941f00f2c449eed01e17de46
      "katex": "^0.18.2",
      "lucide-react": "^0.564.0",
 diff --git c/apps/web/src/components/ChatMarkdown.browser.test.tsx w/apps/web/src/components/ChatMarkdown.browser.test.tsx
-index 7a47c9b38addab9227ea5181e0ea847289f9ee4f..4a8d686a3d17e9d82d91b5457368cd12f9c0117d 100644
+index 7a47c9b38addab9227ea5181e0ea847289f9ee4f..972a1774cff2e6789c2d1395c7b15d0d14d3d174 100644
 --- c/apps/web/src/components/ChatMarkdown.browser.test.tsx
 +++ w/apps/web/src/components/ChatMarkdown.browser.test.tsx
-@@ -228,6 +228,7 @@ vi.mock(import("../speech/readAloud"), async () => {
+@@ -228,6 +228,12 @@ vi.mock(import("../speech/readAloud"), async () => {
    };
  });
  
 +import { RoamReplyContext } from "../roam/Inline";
++import { openRoam } from "../roam/transport";
++vi.mock(import("../roam/transport"), async (original) => ({
++  ...(await original()),
++  openRoam: vi.fn(),
++}));
  import ChatMarkdown from "./ChatMarkdown";
  import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
  import {
-@@ -527,6 +528,39 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
+@@ -527,6 +533,71 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
    return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
  }
  
++it("opens labeled Roam links only on activation and offers a web link on failure", async () => {
++  setup();
++  const uri = "roam://#/app/Demo-2/page/TEST_0001";
++  const open = vi.mocked(openRoam).mockReset().mockResolvedValue(undefined);
++  await using screen = await renderText(
++    [
++      "See [five-block note](" + uri + ").",
++      "[bad](roam://host/#/app/Demo/page/uid) [query](" + uri + "?attr=1)",
++      "[wrong](roam://#/app/Demo/search/uid) [encoded](" + uri + "%2Fextra)",
++      "`[code](" + uri + ")`",
++      '<a href="' + uri + '">raw HTML</a>',
++      "[web](https://roamresearch.com/#/app/Demo-2/page/TEST_0001)",
++    ].join("\n\n"),
++  );
++  const link = screen.getByRole("link", { name: "five-block note" });
++  await expect.element(link).toHaveAttribute("href", uri);
++  expect(screen.container.querySelectorAll('a[href^="roam:"]')).toHaveLength(1);
++  await expect
++    .element(screen.getByRole("link", { name: "web" }))
++    .toHaveAttribute("href", "https://roamresearch.com/#/app/Demo-2/page/TEST_0001");
++  expect(open).not.toHaveBeenCalled();
++  await userEvent.click(link);
++  expect(open).toHaveBeenCalledExactlyOnceWith("Demo-2", "TEST_0001");
++  open.mockRejectedValueOnce(new Error("unavailable"));
++  await userEvent.keyboard("{Enter}");
++  await expect
++    .element(screen.getByRole("link", { name: "Open in browser" }))
++    .toHaveAttribute("href", "https://roamresearch.com/#/app/Demo-2/page/TEST_0001");
++});
++
 +it("Roam shows saved text in prose, lists and tables but leaves links and code intact", async () => {
 +  setup();
 +  const source = "((TEST-0001))";
@@ -54,19 +89,44 @@ index 7a47c9b38addab9227ea5181e0ea847289f9ee4f..4a8d686a3d17e9d82d91b5457368cd12
 +  expect(screen.container.querySelector("code")?.textContent).toBe(source);
 +  expect(screen.container.querySelector("a")?.textContent).toBe(source);
 +  await userEvent.click(chips[0]!);
-+  expect(
-+    document.querySelector('a[href="https://roamresearch.com/#/app/Demo/page/TEST-0001"]'),
-+  ).toBeTruthy();
++  const open = document.querySelector('a[href="roam://#/app/Demo/page/TEST-0001"]');
++  expect(open).toBeTruthy();
++  vi.mocked(openRoam).mockReset().mockResolvedValue(undefined);
++  await userEvent.click(open!);
++  expect(openRoam).toHaveBeenCalledExactlyOnceWith("Demo", "TEST-0001");
 +});
 +
  function buttonsLabelled(container: HTMLElement, label: string) {
    return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
      (button) => button.getAttribute("aria-label") === label,
 diff --git c/apps/web/src/components/ChatMarkdown.tsx w/apps/web/src/components/ChatMarkdown.tsx
-index 747b7e1126b8773463ddae300c9edba72c84ee7b..e75ea87c2887077e447872c8e841cc0f91d12ccf 100644
+index 747b7e1126b8773463ddae300c9edba72c84ee7b..c9b7069dc01fb6e270bc8306a8d5e58b10aff203 100644
 --- c/apps/web/src/components/ChatMarkdown.tsx
 +++ w/apps/web/src/components/ChatMarkdown.tsx
-@@ -2404,7 +2404,9 @@ type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["compo
+@@ -227,6 +227,7 @@ import {
+   withProperties,
+ } from "./chat/markdownIslands";
+ import type { Element as HastElement } from "hast";
++import { RoamLink } from "../roam/Inline";
+ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
+ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+ import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
+@@ -1639,6 +1640,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
+     if (citation) {
+       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+     }
++    const roam = node?.data?.roamDestination;
++    if (roam) {
++      return (
++        <RoamLink target={roam} className={props.className}>
++          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
++        </RoamLink>
++      );
++    }
+     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
+     if (threadLink) {
+       const written = hastPlainTextDeep(node);
+@@ -2404,7 +2413,9 @@ type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["compo
  function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentionSkill>): boolean {
    return node.children.some((child) =>
      child.type === "text"
@@ -2252,6 +2312,42 @@ index 2c7fb5658f3d4dc867c64bd4125a8b3c9dcd5209..e223b747e17f97bd4cf2fa0f62f2fc40
      ...input.terminalContexts.map(terminalContextRecord),
      ...input.reviewComments.map(reviewCommentContextRecord),
      ...(input.threadContexts ?? []),
+diff --git c/apps/web/src/markdown/wordsHast.ts w/apps/web/src/markdown/wordsHast.ts
+index 82c48c0924762dd03f29a402fd247614a6285489..09f3cc3ef88d85696008e55b8d34413579c0cfba 100644
+--- c/apps/web/src/markdown/wordsHast.ts
++++ w/apps/web/src/markdown/wordsHast.ts
+@@ -23,11 +23,18 @@ import {
+   sanitizeChatHast,
+ } from "@t3tools/shared/markdownHast";
+ 
++import { parseRoamUrl, type RoamDestination } from "../roam/references";
+ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
+ import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+ import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+ 
++declare module "hast" {
++  interface ElementData {
++    roamDestination?: RoamDestination;
++  }
++}
++
+ /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
+ export interface MarkdownExtensions {
+   /**
+@@ -988,6 +995,12 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
+         children: [{ type: "text", value: "Footnotes" }],
+       });
+     } else if (tagName === "a" && typeof props.href === "string") {
++      // Keep only validated destinations on Markdown anchors. Raw HTML has no source position.
++      const { inert, preview, changeRequest } = walk.options.extensions;
++      if (child.position && !inCode && !inLink && !inert && !preview && !changeRequest) {
++        const roamDestination = parseRoamUrl(props.href);
++        if (roamDestination) child.data = { ...child.data, roamDestination };
++      }
+       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
+       const path = windowsPath(props.href);
+       props.href = path ? driveFileUrl(path) : normalizeUri(props.href);
 diff --git c/apps/web/src/routeTree.gen.ts w/apps/web/src/routeTree.gen.ts
 index adae0ab0915696172116e1cda060d39dfb71617e..c9c92851f6ad74873a810d31c7547dc0c1404f96 100644
 --- c/apps/web/src/routeTree.gen.ts

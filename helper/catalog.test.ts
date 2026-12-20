@@ -98,9 +98,13 @@ test("v2 requires the right origin and proof, rejects replay, isolates project t
   const { dir, catalog, change } = fixture(t);
   await change("save", { name: "Demo", token, scope });
   let code = "";
+  const opened: string[] = [];
   const start = () =>
     listenV2(catalog, dir, {
       port: 0,
+      openRoam: async (uri) => {
+        opened.push(uri);
+      },
       onCode: (v) => {
         code = v ?? "";
       },
@@ -139,6 +143,24 @@ test("v2 requires the right origin and proof, rejects replay, isolates project t
   assert.equal((await post(replay)).status, 401);
   const read = { id: ticket.id, key: await importSecret(ticket.secret) };
   const id = ticket.graphs[0].id;
+  const link = { action: "open-roam", graph: "Demo", uid: "TEST-0001" };
+  assert.ok((await rpc(read, { ...link, id })).error);
+  for (const invalid of [
+    { graph: "Demo/other" },
+    { graph: 42 },
+    { uid: "x?y" },
+    { uid: "../graph" },
+    { uid: "x%2Fy" },
+    { uid: "" },
+    { uid: ["TEST-0001"] },
+    { uid: "x".repeat(129) },
+  ]) {
+    assert.equal((await rpc(device, { ...link, ...invalid })).error, "invalid-input");
+  }
+  assert.deepEqual(opened, []);
+  assert.deepEqual((await rpc(device, link)).result, {});
+  assert.equal((await post(replay)).status, 401);
+  assert.deepEqual(opened, ["roam://#/app/Demo/page/TEST-0001"]);
   assert.equal((await rpc(read, { action: "list" })).error, "forbidden");
   assert.equal((await rpc(read, { action: "save", id, token })).error, "invalid-input");
   const search = { action: "search", kind: "page", fragment: "Pa", id };

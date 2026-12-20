@@ -112,7 +112,7 @@ def evidence(log, tag):
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        inventory = {STABLE: (262, 19, 20, 70), STABLE_17: (310, 21, 28, 110)}
+        inventory = {STABLE: (263, 19, 20, 71), STABLE_17: (311, 21, 28, 111)}
         if tag not in inventory:
             raise Review("Missing verification inventory for this release")
         total, queued, chat, markdown = inventory[tag]

@@ -135,6 +135,9 @@ export async function forget() {
 export async function manage(body: object) {
   return (await rpc(await device(), body)) as unknown as Catalog;
 }
+export async function openRoam(graph: string, uid: string) {
+  await rpc(await device(), { action: "open-roam", graph, uid });
+}
 async function issue(s: Session): Promise<Ticket> {
   const data = await rpc(await device(), { action: "session", scope: s.scope });
   if (data.revision !== s.revision) throw new Error("stale");
