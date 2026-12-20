@@ -1,0 +1,12 @@
+{
+  "hits": [
+    {
+      "kind": "block",
+      "graph": "FixtureGraph",
+      "uid": "BLOCK-001",
+      "title": "Venue notes",
+      "text": "Confirm the venue by Friday. Bring the signed contract."
+    }
+  ],
+  "copy": "Confirm the venue by Friday. Bring the signed contract.\n— [[Venue notes]] (Roam: FixtureGraph, ((BLOCK-001)))"
+}

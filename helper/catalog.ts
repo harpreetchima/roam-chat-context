@@ -1,3 +1,4 @@
+import { pickerAccess } from "./picker-access.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -254,10 +255,28 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
       graphs: db.entries.filter((e) => allowsProject(e, scope)).map(metadata),
     };
   }
-  async function read(scope: string, revision: number, body: Body, signal: AbortSignal) {
+  function read(scope: string, revision: number, body: Body, signal: AbortSignal) {
+    return readAllowed((entry) => allowsProject(entry, scope), revision, body, signal);
+  }
+  function readPicker(
+    project: string,
+    nonce: string,
+    revision: number,
+    body: Body,
+    signal: AbortSignal,
+  ) {
+    const { grant } = pickerAccess(dir, project);
+    return readAllowed((entry) => !!nonce && grant(entry) === nonce, revision, body, signal);
+  }
+  async function readAllowed(
+    allowed: (entry: Entry) => boolean,
+    revision: number,
+    body: Body,
+    signal: AbortSignal,
+  ) {
     const entry = db.entries.find((e) => e.id === body.id);
     if (revision !== db.revision) throw new Failure(409, "stale");
-    if (!entry || !allowsProject(entry, scope)) throw new Failure(403, "forbidden");
+    if (!entry || !allowed(entry)) throw new Failure(403, "forbidden");
     if (!current.has(entry.id)) current.set(entry.id, new AbortController());
     signal = AbortSignal.any([signal, current.get(entry.id)!.signal]);
     const graph = await load(entry);
@@ -286,6 +305,6 @@ export function openCatalog(dir: string, vault: Vault, create = cloud) {
     if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
     return { hits };
   }
-  return { manage, access, read, list };
+  return { manage, access, read, list, readPicker };
 }
 export type Catalog = ReturnType<typeof openCatalog>;

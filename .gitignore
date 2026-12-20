@@ -23,6 +23,7 @@ __pycache__/
 *.key
 profile.json
 graphs.json
+picker-*.json
 releases.json
 authorize
 .cache/

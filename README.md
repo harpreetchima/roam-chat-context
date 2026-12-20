@@ -107,6 +107,31 @@ Use `[[` to search page titles. Results from different graphs appear together. T
 
 Click a resolved reference in a reply to **Copy text**, **Copy reference** or **Open in Roam**. **Current in Roam** marks text fetched for display after the reply finished. That lookup leaves the model’s earlier input unchanged.
 
+## Use a picker outside T3
+
+Install the [Tern plugin](integrations/tern/README.md) to search for Roam pages or blocks from a Git checkout. The picker uses the Git root as the project directory. Choose a result to copy its text and source, then paste it into a draft yourself.
+
+After connecting a graph in T3, put the [picker command](helper/roam-picker.ts) on the PATH used by your desktop app. It runs with Node.js 24 or newer from the same installed checkout. On macOS this checkout includes the Keychain bridge built by the installer.
+
+```sh
+# From the connector checkout, with ~/.local/bin on PATH
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/helper/roam-picker.ts" "$HOME/.local/bin/roam-picker"
+
+# From the project root, replace Demo with your saved graph name
+roam-picker allow Demo
+roam-picker search page "Venue"
+roam-picker search block "confirm the"
+roam-picker resolve block Demo TEST-0001
+roam-picker revoke Demo
+```
+
+**Picker access starts empty.** Confirm each graph and directory in a terminal. These permissions are separate from T3’s project list, including its all-projects default. They apply to the exact directory after resolving symlinks. An app can also pass `--project /absolute/path` before the command. Only grant access on a trusted computer. Other programs running as your user can name an allowed directory too.
+
+Search returns JSON with a `hits` array containing the graph name, UID, kind, page title and a short preview. Use the chosen graph and UID with `resolve` to read the full citation in `copy`. The helper reads credentials from the existing keyring. It never includes them in the output. The search terms are command arguments and may appear in local process listings or shell history. The command does not send a prompt.
+
+Revoke access before moving a project. Removing and re-adding a graph in T3 requires a fresh picker grant. Revoking access does not clear earlier clipboard contents.
+
 ## Updates, recovery and removal
 
 Run `./nightly.sh check` on either platform. On macOS this checks only the supported stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.

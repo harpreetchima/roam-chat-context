@@ -1,0 +1,13 @@
+schema = 1
+id = "roam-picker"
+name = "Roam Context Picker"
+version = "0.1.0"
+description = "Search a permitted Roam graph and copy context into a draft."
+icon = "search"
+host = "host.luau"
+window = "window.luau"
+
+[[blocks]]
+id = "picker"
+title = "Roam Context Picker"
+palette = false

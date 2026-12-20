@@ -24,6 +24,20 @@ TOP = {
     "package.json",
     "package-lock.json",
 }
+# Only ship the Tern picker and its synthetic test inputs. In
+# particular, leave generated SDK declarations and local app settings out.
+TERN_PICKER = {
+    "integrations/tern/README.md",
+    "integrations/tern/plugin.toml",
+    "integrations/tern/host.luau",
+    "integrations/tern/window.luau",
+    "integrations/tern/test/picker.test.mjs",
+    "integrations/tern/test/fixtures/fake-roam-picker.mjs",
+} | {
+    f"integrations/tern/test/fixtures/{action}-{kind}.json"
+    for action in ("search", "resolve")
+    for kind in ("block", "page")
+}
 REQUIRED = TOP | {
     "helper/access.ts",
     "helper/keychain.swift",
@@ -76,6 +90,7 @@ def audit():
                 or entry.size > 1024**2
                 or (
                     entry.name not in TOP
+                    and entry.name not in TERN_PICKER
                     and (
                         path.suffix not in SOURCE.get(path.parts[0], set())
                         or any(
