@@ -16,7 +16,15 @@ import {
   DialogFooter,
 } from "../components/ui/dialog";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { currentChoice, scopeOf, search, sessionFor, subscribe } from "./client";
+import {
+  currentChoice,
+  scopeOf,
+  interleave,
+  search,
+  type Suggestions,
+  sessionFor,
+  subscribe,
+} from "./client";
 import { available } from "./transport";
 import { linkFor, type RoamHit, type Session } from "./references";
 
@@ -30,16 +38,65 @@ export function useRoamScope(environment: string, project: string | null) {
 
 const itemId = (hit: RoamHit) =>
   "roam:" + hit.kind + ":" + (hit.graphId ?? hit.graph) + ":" + hit.uid;
-type SearchResult = {
+type SearchResult = Suggestions & {
   first?: string | undefined;
   key: string;
   session: Session;
-  hits: RoamHit[];
-  failed: string[];
 };
+function useSearch(
+  session: Session | null,
+  kind: "page" | "block" | null,
+  key: string,
+  fragment: string,
+  onlineOnly: boolean,
+) {
+  const [result, setResult] = useState<SearchResult | null>(null);
+  if (result && (result.key !== key || result.session !== session)) setResult(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce network requests and abort obsolete cursor positions
+  useEffect(() => {
+    if (!session || !kind || fragment.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => {
+        const receive = (value: Suggestions) => {
+          if (!controller.signal.aborted)
+            setResult((previous) => ({
+              key,
+              session,
+              ...value,
+              first:
+                (previous?.key === key && previous.session === session
+                  ? previous.first
+                  : undefined) ?? (value.hits[0] ? itemId(value.hits[0]) : undefined),
+            }));
+        };
+        void search(session, kind, fragment, controller.signal, receive, onlineOnly).then(
+          receive,
+          () => {
+            if (!controller.signal.aborted)
+              setResult({
+                key,
+                session,
+                hits: [],
+                groups: [],
+                incomplete: [],
+                failed: [...session.graphs, ...(session.folders ?? [])].map((g) => g.name),
+              });
+          },
+        );
+      },
+      onlineOnly ? 0 : 200,
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [session, kind, key, fragment, onlineOnly]);
+  return result?.key === key && result.session === session ? result : null;
+}
+
 export function useRoamSuggestions(session: Session | null, trigger: ComposerTrigger | null) {
   const gt = useGT();
-  const [result, setResult] = useState<SearchResult | null>(null);
   const kind =
     trigger?.kind === "roam-block" ? "block" : trigger?.kind === "roam-page" ? "page" : null;
   const fragment = trigger?.query.trim() ?? "";
@@ -47,47 +104,20 @@ export function useRoamSuggestions(session: Session | null, trigger: ComposerTri
   const mixed = kind === "page" && Boolean(session?.folders?.length);
   const [online, setOnline] = useState<{ key: string; session: Session } | null>(null);
   if (online && (online.key !== key || online.session !== session)) setOnline(null);
-  if (result && (result.key !== key || result.session !== session)) setResult(null);
   const includeOnline = online?.key === key && online.session === session;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce network requests and abort obsolete cursor positions
-  useEffect(() => {
-    if (!session || !kind || fragment.length < 2) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      const receive = (value: { hits: RoamHit[]; failed: string[] }) => {
-        if (!controller.signal.aborted)
-          setResult((previous) => ({
-            key,
-            session,
-            ...value,
-            first:
-              (previous?.key === key && previous.session === session
-                ? previous.first
-                : undefined) ?? (value.hits[0] ? itemId(value.hits[0]) : undefined),
-          }));
-      };
-      void search(session, kind, fragment, controller.signal, receive, includeOnline).then(
-        receive,
-        () => {
-          if (!controller.signal.aborted)
-            setResult({
-              key,
-              session,
-              hits: [],
-              failed: [...session.graphs, ...(session.folders ?? [])].map((g) => g.name),
-            });
-        },
-      );
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [session, kind, key, fragment, includeOnline]);
+  const local = useSearch(session, kind, key, fragment, false);
+  const remote = useSearch(includeOnline ? session : null, kind, key, fragment, true);
   if (!kind) return null;
-  const current = result?.key === key && result.session === session ? result : null;
+  const current = local ?? remote;
+  const hits =
+    local && remote ? interleave([...local.groups, ...remote.groups]) : (current?.hits ?? []);
+  const failed = [...(local?.failed ?? []), ...(remote?.failed ?? [])];
+  const warnings = [];
+  if (failed.length) warnings.push(gt`Unavailable` + " · " + failed.join(", "));
+  if (local?.incomplete.length)
+    warnings.push(gt`Incomplete results` + " · " + local.incomplete.join(", "));
   const items: ComposerCommandItem[] = [];
-  for (const hit of current?.hits ?? []) {
+  for (const hit of hits) {
     let reference: string;
     try {
       reference = linkFor(hit);
@@ -126,19 +156,18 @@ export function useRoamSuggestions(session: Session | null, trigger: ComposerTri
     activateOnline: () => {
       if (onlineAction) {
         setOnline({ key, session });
-        setResult(null);
       }
     },
     items,
     first: current?.first,
-    warning: current?.failed.length
-      ? gt`Unavailable` + " · " + current.failed.join(", ")
+    warning: warnings.length
+      ? warnings.join(" · ")
       : onlineAction && current && !current.hits.length
         ? gt`No local matches.`
         : undefined,
-    isLoading: Boolean(session && fragment.length >= 2 && !current),
+    isLoading: Boolean(session && fragment.length >= 2 && (!local || (includeOnline && !remote))),
     emptyState:
-      !session || current?.failed.length
+      !session || failed.length
         ? gt`Roam is unavailable. Check the connector.`
         : fragment.length < 2
           ? gt`Type at least two characters to search Roam.`

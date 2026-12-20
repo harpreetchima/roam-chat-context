@@ -78,7 +78,7 @@ index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..884f87d9054f0174d65a45a1c0ee3b3c
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a582e58793 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..c10e551e8e8f4f658e752fb566c2fdd361bf37c0 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
 @@ -9,6 +9,13 @@ import * as Stream from "effect/Stream";
@@ -95,10 +95,37 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -438,6 +445,501 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -438,6 +445,470 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
++async function roamRouter(threadId: string, queue = false) {
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    ...(queue ? { followUpBehavior: "queue" as const } : {}),
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + threadId] }),
++  );
++  await router.load();
++  return router;
++}
++
++function roamBridge(pickFolder?: () => Promise<string | null>) {
++  return stubGlobal("desktopBridge", {
++    pickFolder,
++    getLocalEnvironmentEnabled: () => true,
++    getLocalEnvironmentBootstraps: () => [],
++    getWindowZoomFactor: () => 1,
++    onQuitShortcut: () => () => {},
++    onMenuAction: () => () => {},
++    onNotificationBadgeClear: () => () => {},
++    onTrackpadScrollBegin: () => () => {},
++    onTrackpadScrollEnd: () => () => {},
++  });
++}
++
 +const vault = {
 +  id: "12345678-1111-4000-8888-123456789abc",
 +  name: "Studio",
@@ -108,40 +135,27 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +  kind: "vault",
 +  graph: vault.name,
 +  path: "Plans/001.md",
-+  uid: "rv1_" + vault.id + "_" + "a".repeat(43),
++  uid: "rv1_" + vault.id + "_" + "a".repeat(43) + "_" + "b".repeat(43),
 +  title: "Project outline",
 +  text: "",
 +};
 +
-+it.each(["page", "vault"])(
-+  "Roam selects a %s alongside the same title and queues only its snapshot",
-+  async (selection) => {
++it.each(["page", "vault note", "missing vault note"])(
++  "Roam selects a %s alongside the same title and queues only an available snapshot",
++  async (scenario) => {
++    const selection = scenario === "page" ? "page" : "vault";
 +    await page.viewport(1400, 900);
-+    const history = threadWithHistory("roam-test", 1);
++    const history = threadWithHistory(
++      scenario === "missing vault note" ? "roam-missing" : "roam-test",
++      1,
++    );
 +    const thread = {
 +      ...history,
 +      runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }],
 +    };
 +    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+    __setClientSettingsForTests({
-+      ...DEFAULT_CLIENT_SETTINGS,
-+      followUpBehavior: "queue",
-+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+    });
-+    const router = getRouter(
-+      createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+    );
-+    await router.load();
-+    using _bridge = stubGlobal("desktopBridge", {
-+      getLocalEnvironmentEnabled: () => true,
-+      getLocalEnvironmentBootstraps: () => [],
-+      getWindowZoomFactor: () => 1,
-+      onQuitShortcut: () => () => {},
-+      onMenuAction: () => () => {},
-+      onNotificationBadgeClear: () => () => {},
-+      onTrackpadScrollBegin: () => () => {},
-+      onTrackpadScrollEnd: () => () => {},
-+    });
++    const router = await roamRouter(thread.id, true);
++    using _bridge = roamBridge();
 +    await using _app = await render(<AppRoot router={router} />, { router: false });
 +    await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
 +
@@ -169,6 +183,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +    };
 +    applyCatalog(catalog);
 +    const online: string[] = [];
++    const sources: string[] = [];
 +    const reads: object[] = [];
 +    let body = "## Original plan\nMeet on Friday. [[Secret]]";
 +    vi.mocked(readGraph).mockImplementation(async (_, request) => {
@@ -182,14 +197,16 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +      };
 +      if (action === "resolve") {
 +        reads.push(request);
++        if (scenario === "missing vault note") throw new Error("missing");
 +        return { hits: [id === vault.id ? { ...note, text: body } : graph] };
 +      }
++      if (fragment === "proj") sources.push(id);
 +      if (id === "other") online.push(fragment);
 +      if (fragment !== "proj" && id !== "other") return { hits: [] };
 +      return {
 +        hits:
 +          id === vault.id
-+            ? [note, { ...note, path: "Other.md", uid: note.uid.slice(0, -1) + "b" }]
++            ? [note, { ...note, path: "Other.md", uid: note.uid.slice(0, -1) + "c" }]
 +            : [graph],
 +      };
 +    });
@@ -221,13 +238,30 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +      const graph = page.getByText("Demo", { exact: true }).first();
 +      await expect.element(graph).toBeVisible();
 +      expect(online).toEqual(selection === "page" ? ["pr", "pro", "pro"] : []);
++      if (selection === "page") {
++        await userEvent.click(page.getByText(/Search other graphs online for/));
++        await expect.element(page.getByText("Other", { exact: true }).first()).toBeVisible();
++        await expect.element(local).toBeVisible();
++        expect(sources).toEqual(["demo", vault.id, "other"]);
++      }
 +      await userEvent.click(selection === "page" ? graph : local);
 +      const prompt = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id));
 +      await vi.waitFor(() => expect(prompt()).toContain("t3-context://v1/roam-" + selection));
 +      expect(prompt()).not.toContain(body);
 +      expect(reads).toEqual([]);
++      const draft = prompt();
++      if (selection === "vault") expect(draft).toContain("Studio · Plans/001.md");
 +      await userEvent.keyboard("{Enter}");
 +      const command = () => dispatchedCommands().find((c) => c.type === "message.dispatch");
++      if (scenario === "missing vault note") {
++        await expect.element(page.getByText(/Could not attach Roam sources/).first()).toBeVisible();
++        expect(prompt()).toBe(draft);
++        expect(command()).toBeUndefined();
++        expect(reads).toEqual([
++          { id: vault.id, action: "resolve", refs: [{ kind: "vault", uid: note.uid }] },
++        ]);
++        return;
++      }
 +      await vi.waitFor(() =>
 +        expect(command()).toMatchObject({
 +          dispatchMode: { type: "queue_after_active" },
@@ -263,25 +297,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +  const thread = threadWithHistory("roam-test", 1);
 +  const pickFolder = vi.fn().mockResolvedValueOnce(null).mockResolvedValue("/fixture/Studio");
 +  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    pickFolder,
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
++  const router = await roamRouter(thread.id);
++  using _bridge = roamBridge(pickFolder);
 +  await using _app = await render(<AppRoot router={router} />, { router: false });
 +  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
 +
@@ -324,24 +341,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +it("Roam restores project access, selects a block in the second graph and sends only the selected context", async () => {
 +  const thread = threadWithHistory("roam-test", 1);
 +  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
++  const router = await roamRouter(thread.id);
++  using _bridge = roamBridge();
 +  await using _app = await render(<AppRoot router={router} />, { router: false });
 +  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
 +  const catalog = {
@@ -436,24 +437,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +  await page.viewport(1400, 900);
 +  const thread = threadWithHistory("roam-settings", 1);
 +  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
++  const router = await roamRouter(thread.id);
++  using _bridge = roamBridge();
 +  const sentinel = "roam-graph-token-test-sentinel";
 +  const excluded: string[] = [];
 +  let saved = false;
@@ -524,24 +509,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..1a97840cb364e946e9d0c18ac8ba73a5
 +it("Roam cancels conflicting pasted sources without sending, then binds just the chosen one", async () => {
 +  const thread = threadWithHistory("roam-ambiguity", 1);
 +  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
++  const router = await roamRouter(thread.id);
++  using _bridge = roamBridge();
 +  const catalog = {
 +    revision: 1,
 +    cleanup: 0,
@@ -985,10 +954,18 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..90541c1cf3352b781a18458f970d5e34
          <Suspense fallback={null}>
            <LazyComposerAddProviderDialog
 diff --git c/apps/web/src/components/chat/ComposerCommandMenu.tsx w/apps/web/src/components/chat/ComposerCommandMenu.tsx
-index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce37ff0f59a 100644
+index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..10fdfcd1019bc1a46dc558f4747103f1d3eb037c 100644
 --- c/apps/web/src/components/chat/ComposerCommandMenu.tsx
 +++ w/apps/web/src/components/chat/ComposerCommandMenu.tsx
-@@ -40,6 +40,8 @@ import { ComposerBanner } from "./ComposerBanner";
+@@ -17,6 +17,7 @@ import {
+ } from "@t3tools/contracts";
+ import {
+   BlocksIcon,
++  GlobeIcon,
+   FolderIcon,
+   MessagesSquareIcon,
+   PackageIcon,
+@@ -40,6 +41,8 @@ import { ComposerBanner } from "./ComposerBanner";
  import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
  
  export type ComposerCommandItem =
@@ -997,7 +974,7 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce3
    | {
        id: string;
        type: "path";
-@@ -123,6 +125,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+@@ -123,6 +126,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
    isLoading: boolean;
    triggerKind: ComposerTriggerKind | null;
    emptyStateText?: string;
@@ -1006,7 +983,7 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce3
    activeItemId: string | null;
    onHighlightedItemChange: (itemId: string | null) => void;
    onSelect: (item: ComposerCommandItem) => void;
-@@ -235,11 +239,23 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+@@ -235,11 +240,23 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
            setDescriptionDismissed(true);
          }}
        >
@@ -1031,7 +1008,7 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce3
              }
              className="min-h-0 scroll-pb-6"
              scrollAreaClassName="max-h-72"
-@@ -250,6 +266,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+@@ -250,6 +267,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                    key={item.id}
                    optionId={composerSuggestionOptionId(props.listId, item.id)}
                    item={item}
@@ -1039,7 +1016,7 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce3
                    triggerKind={props.triggerKind}
                    resolvedTheme={props.resolvedTheme}
                    isActive={props.activeItemId === item.id}
-@@ -290,6 +307,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+@@ -290,6 +308,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
    triggerKind: ComposerTriggerKind | null;
    resolvedTheme: "light" | "dark";
    isActive: boolean;
@@ -1047,15 +1024,26 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce3
    descriptionDismissed: boolean;
    onDescriptionDismissedChange: (dismissed: boolean) => void;
    onPointerHighlight: (itemId: string) => void;
-@@ -340,6 +358,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+@@ -323,6 +342,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+       aria-selected={props.isActive}
+       value={props.item.id}
+       data-composer-item-id={props.item.id}
++      className={props.item.type === "roam-online" ? "min-h-[46px]!" : undefined}
+       active={props.isActive}
+       onMouseMove={() => {
+         if (!props.isActive) props.onPointerHighlight(props.item.id);
+@@ -340,6 +360,10 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
          props.onSelect(props.item);
        }}
      >
++      {props.item.type === "roam-online" ? (
++        <GlobeIcon aria-hidden className="size-4 shrink-0" />
++      ) : null}
 +      {props.item.type === "roam" ? <BlocksIcon className="size-4 shrink-0" /> : null}
        {props.item.type === "path" ? (
          <PierreEntryIcon
            pathValue={props.item.path}
-@@ -374,8 +393,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+@@ -374,8 +398,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
            className={cn("size-4 shrink-0", pullRequestPresentation.toneClassName)}
          />
        ) : null}
@@ -1078,7 +1066,7 @@ index ac0bacae8fa0529b6b751dcc3f180d98c7e8d14d..7eb3b2262525d39c62ddc0dc32953ce3
            {isSlashSkill ? (
              <>
                <span className="text-secondary-label">/skill:</span>
-@@ -416,6 +447,8 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
+@@ -416,6 +452,8 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
  }
  
  const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
@@ -1336,7 +1324,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..b8b5712743543b40947b649c1b7e7394
        isCurrentRouteThread() &&
        composerRef.current?.validateProviderInput(outgoingMessageText) === false
 diff --git c/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx w/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
-index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..f69a2040c4ac12fff7608be02895e0d80bae3333 100644
+index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..24dabd4c679a679fb30db66d96790ab89a906cd5 100644
 --- c/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
 +++ w/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -1357,7 +1345,7 @@ index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..f69a2040c4ac12fff7608be02895e0d8
 +      graphId,
 +      graph: "Studio",
 +      path: "001.md",
-+      uid: "rv1_" + graphId + "_" + "a".repeat(43),
++      uid: "rv1_" + graphId + "_" + "a".repeat(43) + "_" + "b".repeat(43),
 +      kind: "vault" as const,
 +      title: "Outline",
 +      text: "First version",
@@ -1683,10 +1671,10 @@ index 946a14eccb04bdf9d3e7c3842137c407fdb2f9d9..d210a9542eafb6eb591d4aa52bd238b3
  export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
  
 diff --git c/apps/web/src/i18n/translations/de.json w/apps/web/src/i18n/translations/de.json
-index 252d558cc470ac75105683a62620a73e1d216ad6..45019779ab6a39198ca0e233b60fd42f71725357 100644
+index 252d558cc470ac75105683a62620a73e1d216ad6..fa07a328e92fd28cc9c619e0acf5241156dad4ae 100644
 --- c/apps/web/src/i18n/translations/de.json
 +++ w/apps/web/src/i18n/translations/de.json
-@@ -23511,5 +23511,86 @@
+@@ -23511,5 +23511,87 @@
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
@@ -1771,14 +1759,15 @@ index 252d558cc470ac75105683a62620a73e1d216ad6..45019779ab6a39198ca0e233b60fd42f
 +  "fac145d33435edfd": "Dateien und gespeicherte Zitate bleiben erhalten.",
 +  "305d3d683084c3e1": "Wähle lokale Projekte, die diesen Tresor lesen dürfen.",
 +  "7c0b4a6095ee28e4": "Markdown-Tresore",
-+  "449c4401eaa3fa0b": "Wähle einen vertrauenswürdigen Ordner. Ausgewählte Projekte können Notiztitel durchsuchen. T3 speichert zitiertes Markdown beim Senden oder Einreihen.",
-+  "45122d96ef1be93b": "Aktivierte Graphen erhalten beim Senden oder Einreihen direkt eingegebene Seitentitel."
++  "45122d96ef1be93b": "Aktivierte Graphen erhalten beim Senden oder Einreihen direkt eingegebene Seitentitel.",
++  "61ff820272a2578d": "Unvollständige Ergebnisse",
++  "76aeae1747f5e618": "T3 speichert zitierte Notizen beim Senden oder Einreihen. Das Modell erhält das vollständige Markdown einschließlich Frontmatter."
  }
 diff --git c/apps/web/src/i18n/translations/en.json w/apps/web/src/i18n/translations/en.json
-index f5f51536d8adc5145d0570154d1c7336c37be2cc..5ed17e50606309528905492016ca687a2fbd69d7 100644
+index f5f51536d8adc5145d0570154d1c7336c37be2cc..29bec3a7178404fe7645d6541cd4db5d5156a2c9 100644
 --- c/apps/web/src/i18n/translations/en.json
 +++ w/apps/web/src/i18n/translations/en.json
-@@ -23140,5 +23140,86 @@
+@@ -23140,5 +23140,87 @@
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
@@ -1863,14 +1852,15 @@ index f5f51536d8adc5145d0570154d1c7336c37be2cc..5ed17e50606309528905492016ca687a
 +  "fac145d33435edfd": "Files and saved citations will remain.",
 +  "305d3d683084c3e1": "Select local projects that can read this vault.",
 +  "7c0b4a6095ee28e4": "Markdown vaults",
-+  "449c4401eaa3fa0b": "Choose a trusted folder. Selected projects can search note titles. T3 saves cited Markdown when you send or queue.",
-+  "45122d96ef1be93b": "Enabled graphs receive bare page titles when you send or queue."
++  "45122d96ef1be93b": "Enabled graphs receive bare page titles when you send or queue.",
++  "61ff820272a2578d": "Incomplete results",
++  "76aeae1747f5e618": "T3 saves cited notes on send or queue. The model receives the full Markdown, including frontmatter."
  }
 diff --git c/apps/web/src/i18n/translations/es.json w/apps/web/src/i18n/translations/es.json
-index 2711151b514eab663632984707343cc399da88ef..a87d53a8e73c1038821e8370b7290ab02e5e428a 100644
+index 2711151b514eab663632984707343cc399da88ef..8f149da50acc20ae87d7ac7d58e78e23a95879bb 100644
 --- c/apps/web/src/i18n/translations/es.json
 +++ w/apps/web/src/i18n/translations/es.json
-@@ -23440,5 +23440,86 @@
+@@ -23440,5 +23440,87 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
@@ -1955,14 +1945,15 @@ index 2711151b514eab663632984707343cc399da88ef..a87d53a8e73c1038821e8370b7290ab0
 +  "fac145d33435edfd": "Se conservarán los archivos y las citas guardadas.",
 +  "305d3d683084c3e1": "Selecciona los proyectos locales que podrán leer esta bóveda.",
 +  "7c0b4a6095ee28e4": "Bóvedas de Markdown",
-+  "449c4401eaa3fa0b": "Elige una carpeta de confianza. Los proyectos seleccionados pueden buscar títulos de notas. T3 guarda el Markdown citado al enviar o poner en cola.",
-+  "45122d96ef1be93b": "Los grafos habilitados reciben los títulos de página escritos directamente al enviar o poner en cola."
++  "45122d96ef1be93b": "Los grafos habilitados reciben los títulos de página escritos directamente al enviar o poner en cola.",
++  "61ff820272a2578d": "Resultados incompletos",
++  "76aeae1747f5e618": "T3 guarda las notas citadas al enviar o poner en cola. El modelo recibe todo el Markdown, incluidos los metadatos iniciales."
  }
 diff --git c/apps/web/src/i18n/translations/fr.json w/apps/web/src/i18n/translations/fr.json
-index f571288b06ede5f51def7fa3c031e244dd585716..4e78ecb364ec9e40b3027d01736bf7a1c8348580 100644
+index f571288b06ede5f51def7fa3c031e244dd585716..e12fc7a3276528b10e9acdd97283f2256dbfbda0 100644
 --- c/apps/web/src/i18n/translations/fr.json
 +++ w/apps/web/src/i18n/translations/fr.json
-@@ -23548,5 +23548,86 @@
+@@ -23548,5 +23548,87 @@
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
    "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
@@ -2047,14 +2038,15 @@ index f571288b06ede5f51def7fa3c031e244dd585716..4e78ecb364ec9e40b3027d01736bf7a1
 +  "fac145d33435edfd": "Les fichiers et citations enregistrées seront conservés.",
 +  "305d3d683084c3e1": "Sélectionnez les projets locaux autorisés à lire ce coffre.",
 +  "7c0b4a6095ee28e4": "Coffres Markdown",
-+  "449c4401eaa3fa0b": "Choisissez un dossier de confiance. Les projets sélectionnés peuvent rechercher des titres de notes. T3 enregistre le Markdown cité lors de l’envoi ou de la mise en file.",
-+  "45122d96ef1be93b": "Les graphes activés reçoivent les titres de pages saisis directement lors de l’envoi ou de la mise en file."
++  "45122d96ef1be93b": "Les graphes activés reçoivent les titres de pages saisis directement lors de l’envoi ou de la mise en file.",
++  "61ff820272a2578d": "Résultats incomplets",
++  "76aeae1747f5e618": "T3 enregistre les notes citées à l’envoi ou à la mise en file. Le modèle reçoit tout le Markdown, y compris les métadonnées en tête."
  }
 diff --git c/apps/web/src/i18n/translations/ja.json w/apps/web/src/i18n/translations/ja.json
-index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..686115b9466d7584e6a886eeb4fae4c7ba5367d9 100644
+index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..9f53326e0009874bae20206765e8b953395f70d5 100644
 --- c/apps/web/src/i18n/translations/ja.json
 +++ w/apps/web/src/i18n/translations/ja.json
-@@ -22401,5 +22401,86 @@
+@@ -22401,5 +22401,87 @@
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
    "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
@@ -2139,14 +2131,15 @@ index 3a2e449877031e089d4b81c4bc79b79b7c770ec1..686115b9466d7584e6a886eeb4fae4c7
 +  "fac145d33435edfd": "ファイルと保存済みの引用は残ります。",
 +  "305d3d683084c3e1": "この保管庫を読み取れるローカルプロジェクトを選択します。",
 +  "7c0b4a6095ee28e4": "Markdown 保管庫",
-+  "449c4401eaa3fa0b": "信頼できるフォルダーを選択します。選択したプロジェクトではノートのタイトルを検索できます。送信時またはキュー追加時に引用した Markdown が T3 に保存されます。",
-+  "45122d96ef1be93b": "送信時またはキュー追加時に、直接入力したページタイトルが有効なグラフに送られます。"
++  "45122d96ef1be93b": "送信時またはキュー追加時に、直接入力したページタイトルが有効なグラフに送られます。",
++  "61ff820272a2578d": "一部の結果のみ表示",
++  "76aeae1747f5e618": "T3 は送信時またはキューへの追加時に引用したノートを保存します。モデルにはフロントマターを含む Markdown 全文が渡されます。"
  }
 diff --git c/apps/web/src/i18n/translations/ko.json w/apps/web/src/i18n/translations/ko.json
-index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..ee6732230f84f8c6db547081758594722c5921aa 100644
+index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..d28114d85be11b108594113be9e4cf2001e55dd1 100644
 --- c/apps/web/src/i18n/translations/ko.json
 +++ w/apps/web/src/i18n/translations/ko.json
-@@ -22233,5 +22233,86 @@
+@@ -22233,5 +22233,87 @@
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
    "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
@@ -2231,14 +2224,15 @@ index 2bab9d87388aaeaeb3856c2dc9f17b575df8e543..ee6732230f84f8c6db54708175859472
 +  "fac145d33435edfd": "파일과 저장된 인용은 유지됩니다.",
 +  "305d3d683084c3e1": "이 보관함을 읽을 수 있는 로컬 프로젝트를 선택하세요.",
 +  "7c0b4a6095ee28e4": "Markdown 보관함",
-+  "449c4401eaa3fa0b": "신뢰할 수 있는 폴더를 선택하세요. 선택한 프로젝트에서 노트 제목을 검색할 수 있습니다. 보내거나 대기열에 추가할 때 T3가 인용한 Markdown을 저장합니다.",
-+  "45122d96ef1be93b": "보내거나 대기열에 추가할 때 직접 입력한 페이지 제목이 활성화된 그래프로 전송됩니다."
++  "45122d96ef1be93b": "보내거나 대기열에 추가할 때 직접 입력한 페이지 제목이 활성화된 그래프로 전송됩니다.",
++  "61ff820272a2578d": "일부 결과만 표시",
++  "76aeae1747f5e618": "T3는 전송하거나 대기열에 추가할 때 인용한 노트를 저장합니다. 모델은 프런트매터를 포함한 전체 Markdown을 받습니다."
  }
 diff --git c/apps/web/src/i18n/translations/pl.json w/apps/web/src/i18n/translations/pl.json
-index 4c48770655b21a364539bbf5d8c69f30b08aa57e..b4ead3b8e16b66bca850d1b5f813f48b090de2be 100644
+index 4c48770655b21a364539bbf5d8c69f30b08aa57e..ce420e439af574ec4a4fc21ec1422a749da45a57 100644
 --- c/apps/web/src/i18n/translations/pl.json
 +++ w/apps/web/src/i18n/translations/pl.json
-@@ -25090,5 +25090,86 @@
+@@ -25090,5 +25090,87 @@
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
@@ -2323,14 +2317,15 @@ index 4c48770655b21a364539bbf5d8c69f30b08aa57e..b4ead3b8e16b66bca850d1b5f813f48b
 +  "fac145d33435edfd": "Pliki i zapisane cytaty pozostaną.",
 +  "305d3d683084c3e1": "Wybierz lokalne projekty, które mogą czytać ten sejf.",
 +  "7c0b4a6095ee28e4": "Sejfy Markdown",
-+  "449c4401eaa3fa0b": "Wybierz zaufany folder. Wybrane projekty mogą wyszukiwać tytuły notatek. T3 zapisuje cytowany Markdown przy wysyłaniu lub dodaniu do kolejki.",
-+  "45122d96ef1be93b": "Przy wysyłaniu lub dodaniu do kolejki włączone grafy otrzymują bezpośrednio wpisane tytuły stron."
++  "45122d96ef1be93b": "Przy wysyłaniu lub dodaniu do kolejki włączone grafy otrzymują bezpośrednio wpisane tytuły stron.",
++  "61ff820272a2578d": "Niepełne wyniki",
++  "76aeae1747f5e618": "T3 zapisuje cytowane notatki przy wysyłaniu lub dodawaniu do kolejki. Model otrzymuje pełny tekst Markdown wraz z metadanymi na początku."
  }
 diff --git c/apps/web/src/i18n/translations/pt-BR.json w/apps/web/src/i18n/translations/pt-BR.json
-index fa5635dc1a4c5168d7978c8374bf639e75af0b92..e5d2c67298b38852cfb73714967d47bd9ccb8a23 100644
+index fa5635dc1a4c5168d7978c8374bf639e75af0b92..cc8bfaa8a7f64c4c2154fce4524aecd8346ec12c 100644
 --- c/apps/web/src/i18n/translations/pt-BR.json
 +++ w/apps/web/src/i18n/translations/pt-BR.json
-@@ -23449,5 +23449,86 @@
+@@ -23449,5 +23449,87 @@
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
@@ -2415,14 +2410,15 @@ index fa5635dc1a4c5168d7978c8374bf639e75af0b92..e5d2c67298b38852cfb73714967d47bd
 +  "fac145d33435edfd": "Os arquivos e as citações salvas serão mantidos.",
 +  "305d3d683084c3e1": "Selecione os projetos locais que podem ler este cofre.",
 +  "7c0b4a6095ee28e4": "Cofres Markdown",
-+  "449c4401eaa3fa0b": "Escolha uma pasta confiável. Os projetos selecionados podem pesquisar títulos de notas. O T3 salva o Markdown citado ao enviar ou colocar na fila.",
-+  "45122d96ef1be93b": "Os grafos ativados recebem os títulos de páginas digitados diretamente ao enviar ou colocar na fila."
++  "45122d96ef1be93b": "Os grafos ativados recebem os títulos de páginas digitados diretamente ao enviar ou colocar na fila.",
++  "61ff820272a2578d": "Resultados incompletos",
++  "76aeae1747f5e618": "O T3 salva as notas citadas ao enviar ou colocar na fila. O modelo recebe o Markdown completo, incluindo os metadados iniciais."
  }
 diff --git c/apps/web/src/i18n/translations/ru.json w/apps/web/src/i18n/translations/ru.json
-index 2373a65e1bc3d086add6651e5291186ffe2021a1..4df18e44bec3193fecb02358e9dc852cf977406d 100644
+index 2373a65e1bc3d086add6651e5291186ffe2021a1..449a9c17289ad7cf3293b7dbe5bbb5b2b4beb019 100644
 --- c/apps/web/src/i18n/translations/ru.json
 +++ w/apps/web/src/i18n/translations/ru.json
-@@ -24937,5 +24937,86 @@
+@@ -24937,5 +24937,87 @@
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
@@ -2507,14 +2503,15 @@ index 2373a65e1bc3d086add6651e5291186ffe2021a1..4df18e44bec3193fecb02358e9dc852c
 +  "fac145d33435edfd": "Файлы и сохранённые цитаты останутся.",
 +  "305d3d683084c3e1": "Выберите локальные проекты, которым можно читать это хранилище.",
 +  "7c0b4a6095ee28e4": "Хранилища Markdown",
-+  "449c4401eaa3fa0b": "Выберите доверенную папку. Выбранные проекты смогут искать заметки по заголовкам. T3 сохраняет цитируемый Markdown при отправке или добавлении в очередь.",
-+  "45122d96ef1be93b": "При отправке или добавлении в очередь включённые графы получают введённые вручную названия страниц."
++  "45122d96ef1be93b": "При отправке или добавлении в очередь включённые графы получают введённые вручную названия страниц.",
++  "61ff820272a2578d": "Неполные результаты",
++  "76aeae1747f5e618": "T3 сохраняет цитируемые заметки при отправке или добавлении в очередь. Модель получает весь текст Markdown, включая метаданные в начале."
  }
 diff --git c/apps/web/src/i18n/translations/sv.json w/apps/web/src/i18n/translations/sv.json
-index 26bba7a4e66ef083f658257d283fe6411cc947ee..49857116f24e4a6a6874908714726efdd08eaa3b 100644
+index 26bba7a4e66ef083f658257d283fe6411cc947ee..c564c2fa21d44df2ddab5d63c932d35a53b2b9a3 100644
 --- c/apps/web/src/i18n/translations/sv.json
 +++ w/apps/web/src/i18n/translations/sv.json
-@@ -23281,5 +23281,86 @@
+@@ -23281,5 +23281,87 @@
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
@@ -2599,14 +2596,15 @@ index 26bba7a4e66ef083f658257d283fe6411cc947ee..49857116f24e4a6a6874908714726efd
 +  "fac145d33435edfd": "Filer och sparade citat finns kvar.",
 +  "305d3d683084c3e1": "Välj lokala projekt som får läsa detta valv.",
 +  "7c0b4a6095ee28e4": "Markdown-valv",
-+  "449c4401eaa3fa0b": "Välj en betrodd mapp. Valda projekt kan söka i anteckningarnas titlar. T3 sparar citerad Markdown när du skickar eller köar ett meddelande.",
-+  "45122d96ef1be93b": "Aktiverade grafer får direkt angivna sidtitlar när du skickar eller köar ett meddelande."
++  "45122d96ef1be93b": "Aktiverade grafer får direkt angivna sidtitlar när du skickar eller köar ett meddelande.",
++  "61ff820272a2578d": "Ofullständiga resultat",
++  "76aeae1747f5e618": "T3 sparar citerade anteckningar när du skickar eller köar meddelandet. Modellen får hela Markdown-texten, inklusive inledande metadata."
  }
 diff --git c/apps/web/src/i18n/translations/zh.json w/apps/web/src/i18n/translations/zh.json
-index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..b8ea843de8d8cea4d636eacbf0e530c98533407f 100644
+index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..ce0a2211ddd1ef6cbc487d76b952d614ba147d50 100644
 --- c/apps/web/src/i18n/translations/zh.json
 +++ w/apps/web/src/i18n/translations/zh.json
-@@ -21856,5 +21856,86 @@
+@@ -21856,5 +21856,87 @@
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
    "a9de1f058a7e1f55": ["输出：", ["tokens"]],
@@ -2691,8 +2689,9 @@ index 4ead4a54906b2527dbd74866ef4aafd6fa5879c4..b8ea843de8d8cea4d636eacbf0e530c9
 +  "fac145d33435edfd": "文件和已保存的引用会保留。",
 +  "305d3d683084c3e1": "选择可以读取此笔记库的本地项目。",
 +  "7c0b4a6095ee28e4": "Markdown 笔记库",
-+  "449c4401eaa3fa0b": "选择可信的文件夹。所选项目可以搜索笔记标题。发送或加入队列时，T3 会保存引用的 Markdown。",
-+  "45122d96ef1be93b": "发送或加入队列时，已启用的图谱将收到直接输入的页面标题。"
++  "45122d96ef1be93b": "发送或加入队列时，已启用的图谱将收到直接输入的页面标题。",
++  "61ff820272a2578d": "结果不完整",
++  "76aeae1747f5e618": "发送消息或将其加入队列时，T3 会保存引用的笔记。模型会收到完整的 Markdown，包括开头的元数据。"
  }
 diff --git c/apps/web/src/lib/composerContextRecords.ts w/apps/web/src/lib/composerContextRecords.ts
 index 51c03da61e8d165abec432e0574a45a0fa774bc1..2fb5d168aa47f91d5e35397c157495fcb565c413 100644

@@ -112,7 +112,7 @@ def evidence(log, tag):
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        inventory = {STABLE: (269, 20, 23, 70), STABLE_17: (317, 22, 31, 110)}
+        inventory = {STABLE: (270, 20, 24, 70), STABLE_17: (318, 22, 32, 110)}
         if tag not in inventory:
             raise Review("Missing verification inventory for this release")
         total, queued, chat, markdown = inventory[tag]
@@ -127,14 +127,14 @@ def evidence(log, tag):
     helpers = re.search(r"(?:ℹ|#) pass (\d+)", text)
     if (
         not helpers
-        or int(helpers[1]) < 26
+        or int(helpers[1]) < 30
         or len(suites) != 2
         or any(a != b for a, b in suites)
         or int(suites[0][0]) < 10
         or (
             int(suites[1][0]) != total
             if sys.platform == "darwin"
-            else int(suites[1][0]) < 273
+            else int(suites[1][0]) < 274
         )
         or not all(m in text for m in markers)
     ):

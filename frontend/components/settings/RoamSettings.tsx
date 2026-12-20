@@ -359,7 +359,7 @@ export function RoamSettings() {
             ))}
             <SettingsRow
               title={gt`Markdown vaults`}
-              description={gt`Choose a trusted folder. Selected projects can search note titles. T3 saves cited Markdown when you send or queue.`}
+              description={gt`T3 saves cited notes on send or queue. The model receives the full Markdown, including frontmatter.`}
               control={
                 <Button
                   size="xs"
@@ -671,7 +671,7 @@ export function RoamSettings() {
                 notice
               )}
             </DialogPanel>
-            <DialogFooter>
+            <DialogFooter className="[--destructive:color-mix(in_srgb,var(--error)_75%,black)]">
               <Button variant="outline" disabled={busy} onClick={() => edit(null)}>
                 {editor.mode === "projects" ? gt`Done` : gt`Cancel`}
               </Button>

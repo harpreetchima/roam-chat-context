@@ -104,9 +104,11 @@ With a vault enabled, page suggestions start with vaults and confirmed Desktop g
 
 **Sending or queuing a bare `[[page]]` outside code sends its title to every enabled graph, including Cloud**, even without an online search or a match. With no graphs, bare references stay literal. A bound graph citation targets its graph. Vault citations and links inside saved Markdown never trigger graph lookups.
 
-Search matches a `.md` filename stem or a frontmatter title in the first 16 KiB, ignoring case. The helper skips hidden entries, symlinks, nested `.gitignore` exclusions and Obsidian’s excluded files. It checks the path and regular file type again before reading the selection. These checks cannot guarantee containment if another process rearranges directories during a read.
+Search matches a `.md` filename stem or a frontmatter title in the first 16 KiB, ignoring case. The helper skips hidden entries, symlinks, nested `.gitignore` exclusions and Obsidian’s excluded files. Unreadable notes and folders with unreadable exclusion rules are skipped. An unreadable root policy blocks the vault. Before reading the selection, T3 checks the path, file type and identity of the opened file. These checks cannot guarantee containment if another process rearranges directories during a read.
 
-A missing, excluded or oversized note leaves the draft in place. Restore access and retry or remove the chip. **Remove** revokes future access and leaves files intact. T3 retains sent and queued copies, even after the file changes or you revoke access. The provider receives the saved copy when the message runs.
+A missing, replaced, excluded or oversized note leaves the draft in place. Select the note again if your editor saves by replacing the file. Restore access and retry or remove the chip. **Remove** revokes future access and leaves files intact. T3 retains sent and queued copies, even after the file changes or you revoke access. The provider receives the saved copy when the message runs.
+
+Remove all vaults before switching back to a helper without vault support. Older helpers reject catalogs that contain vaults.
 
 ### Change project access
 

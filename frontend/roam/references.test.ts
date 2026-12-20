@@ -202,7 +202,7 @@ const note: RoamHit = {
   graph: folder.name,
   graphId: folder.id,
   kind: "vault",
-  uid: "rv1_" + folder.id + "_" + "a".repeat(43),
+  uid: "rv1_" + folder.id + "_" + "a".repeat(43) + "_" + "b".repeat(43),
   path: "Planning/001.md",
   title: "Project [[outline]] ((TEST-0001))",
   text: "# Plan\n[[Hidden]]",
@@ -220,7 +220,8 @@ const mixed = { revision: 5, cleanup: 0, graphs: [cloud], folders: [folder] };
 it("restores vault chips by ID, deduplicates reads and leaves graph syntax literal without graphs", async () => {
   applyCatalog({ ...mixed, graphs: [] });
   const chip = JSON.parse(JSON.stringify(linkFor(note)));
-  expect(chip).toContain("Studio");
+  expect(chip).toContain("Studio · Planning/001.md");
+  expect(linkFor({ ...note, path: "Other.md" })).toContain("Studio · Other.md");
   expect(chip).not.toContain(note.text);
   expect(references(chip)).toMatchObject([{ kind: "vault", uid: note.uid }]);
   expect(prepare(scope, "[[Page A]] ((TEST-0001))", "codex", true)).toBeNull();
@@ -274,15 +275,21 @@ it("limits page suggestions to local sources but resolves bare titles across ena
   vi.mocked(read).mockImplementation(async (_, body) => {
     const { id, action } = JSON.parse(JSON.stringify(body));
     if (id === "unknown" && action === "search") throw new Error("offline");
-    return { hits: id === folder.id ? [note] : id === "cloud" ? [page] : [] };
+    return {
+      hits: id === folder.id ? [note] : id === "cloud" ? [page] : [],
+      incomplete: id === folder.id,
+    };
   });
   const session = sessionFor(scope)!;
   const signal = AbortSignal.timeout(4000);
-  expect((await search(session, "page", "proj", signal)).hits).toEqual([note]);
+  const local = await search(session, "page", "proj", signal);
+  expect(local.hits).toEqual([note]);
+  expect(local.incomplete).toEqual(["Studio"]);
   expect(read).toHaveBeenCalledTimes(1);
   expect((await search(session, "page", "proj", signal, undefined, true)).failed).toEqual([
     "Legacy",
   ]);
+  expect(read).toHaveBeenCalledTimes(3);
   vi.mocked(read).mockClear();
   await search(session, "page", "proj2", signal);
   expect(read).toHaveBeenCalledTimes(1);

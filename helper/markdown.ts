@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, opendir, realpath, type FileHandle } from "node:fs/promises";
 import { basename, isAbsolute, join, parse, relative } from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { parseDocument } from "yaml";
-import { requireInput } from "./input.ts";
+import { requireInput, resolutionBatch, searchFragment } from "./input.ts";
 import { Failure } from "./roam.ts";
 
 export type Folder = { root: string; id: string; name: string; scopes: string[] };
@@ -75,10 +75,15 @@ async function obsidian(root: string) {
   const config = await policy(join(dir, "app.json"));
   const list = config ? (JSON.parse(config).userIgnoreFilters ?? []) : [];
   requireInput(Array.isArray(list));
-  return list.map((value): string | RegExp => {
+  return list.flatMap<string | RegExp>((value) => {
     requireInput(typeof value === "string" && value.length > 0);
     const s = value.normalize();
-    return s.length > 2 && s.startsWith("/") && s.endsWith("/") ? new RegExp(s.slice(1, -1)) : s;
+    if (s.length <= 2 || !s.startsWith("/") || !s.endsWith("/")) return s;
+    try {
+      return new RegExp(s.slice(1, -1));
+    } catch {
+      return []; // Vaults skips malformed expressions individually.
+    }
   });
 }
 
@@ -113,8 +118,12 @@ function titleOf(header: string, stem: string) {
   return (typeof title === "string" && title.trim().normalize()) || stem;
 }
 
-export function noteId(id: string, path: string) {
-  return "rv1_" + id + "_" + createHash("sha256").update(path).digest("base64url");
+const digest = (value: string) => createHash("sha256").update(value).digest("base64url");
+
+// The first digest lets resolution skip unrelated files without opening them.
+export function noteId(id: string, path: string, stat: BigIntStats) {
+  const identity = digest([stat.dev, stat.ino, stat.birthtimeNs].join(":"));
+  return "rv1_" + id + "_" + digest(path) + "_" + identity;
 }
 
 export async function markdown(
@@ -125,30 +134,26 @@ export async function markdown(
 ) {
   const { root, id, name } = folder;
   const wanted = new Set<string>();
+  const paths = new Set<string>();
   let query = "";
   if (body.action === "search") {
-    requireInput(
-      body.kind === "page" &&
-        typeof body.fragment === "string" &&
-        body.fragment.trim().length >= 2 &&
-        body.fragment.length <= 160,
-    );
-    query = lower(body.fragment.trim());
+    requireInput(body.kind === "page");
+    query = lower(searchFragment(body.fragment).trim());
   } else {
-    requireInput(
-      body.action === "resolve" &&
-        Array.isArray(body.refs) &&
-        body.refs.length > 0 &&
-        body.refs.length <= 50,
-    );
     const prefix = "rv1_" + id + "_";
-    for (const ref of body.refs) {
+    for (const ref of resolutionBatch(body)) {
       requireInput(
-        ref?.kind === "vault" &&
+        ref &&
+          typeof ref === "object" &&
+          "kind" in ref &&
+          ref.kind === "vault" &&
+          "uid" in ref &&
           typeof ref.uid === "string" &&
-          ref.uid.startsWith(prefix) &&
-          /^[\w-]{43}$/.test(ref.uid.slice(prefix.length)),
+          ref.uid.startsWith(prefix),
       );
+      const match = /^([\w-]{43})_[\w-]{43}$/.exec(ref.uid.slice(prefix.length));
+      requireInput(match);
+      paths.add(match[1]!);
       wanted.add(ref.uid);
     }
   }
@@ -176,15 +181,18 @@ export async function markdown(
       throw new Error("Moved note");
     const file = await open(full, flags);
     try {
-      const stat = await file.stat();
+      const stat = await file.stat({ bigint: true });
       if (!stat.isFile()) throw new Error("Invalid note");
       signal.throwIfAborted();
+      let uid;
       let text = "",
         header;
       if (query) {
         if (counts) counts.headers++;
-        header = await readHeader(file, stat.size, signal);
+        header = await readHeader(file, Number(stat.size), signal);
       } else {
+        uid = noteId(id, path, stat);
+        if (!wanted.has(uid)) throw new Failure(404, "missing");
         if (stat.size > 4 * 64000) throw new Error("Note too large");
         if (counts) counts.bodies++;
         const bytes = await file.readFile({ signal });
@@ -194,29 +202,59 @@ export async function markdown(
       const stem = parse(path).name.normalize();
       const title = titleOf(header, stem);
       if (query && !lower(stem).includes(query) && !lower(title).includes(query)) return;
-      return { graph: name, kind: "vault" as const, path, uid: noteId(id, path), title, text };
+      return {
+        graph: name,
+        kind: "vault" as const,
+        path,
+        uid: uid ?? noteId(id, path, stat),
+        title,
+        text,
+      };
     } finally {
       await file.close();
     }
   }
   const hits: NonNullable<Awaited<ReturnType<typeof inspect>>>[] = [];
   const batch: string[] = [];
+  let exact = 0;
+  let incomplete = false;
   async function flush() {
-    const results = await Promise.all(batch.splice(0).map(inspect));
+    const results = await Promise.allSettled(batch.splice(0).map(inspect));
     signal.throwIfAborted();
-    for (const hit of results) if (hit && hits.length < 8) hits.push(hit);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        incomplete = true;
+        continue;
+      }
+      const hit = result.value;
+      if (!hit) continue;
+      if (lower(hit.title) === query) {
+        hits.splice(exact++, 0, hit);
+        if (hits.length > 8) hits.pop();
+        if (exact === 8) break;
+      } else if (hits.length < 8) hits.push(hit);
+    }
   }
-  const done = () => (query ? hits.length >= 8 : !wanted.size);
+  const done = () => (query ? exact === 8 : !wanted.size);
   async function walk(dir: string) {
     const full = join(root, dir);
-    if ((await realpath(full)) !== full) throw new Error("Moved directory");
-    const policyText = await policy(join(full, ".gitignore"));
+    let policyText, entries;
+    try {
+      if ((await realpath(full)) !== full) throw new Error("Moved directory");
+      policyText = await policy(join(full, ".gitignore"));
+      entries = await opendir(full, { bufferSize: 128 });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!dir) throw error;
+      incomplete = true;
+      return; // Never enter a subtree without its exclusion policy.
+    }
     if (policyText)
       rules.unshift({
         offset: dir ? dir.normalize().length + 1 : 0,
         git: ignore().add(policyText.normalize()),
       });
-    for await (const entry of await opendir(full, { bufferSize: 128 })) {
+    for await (const entry of entries) {
       signal.throwIfAborted();
       if (counts) counts.entries++;
       if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
@@ -227,7 +265,11 @@ export async function markdown(
         if (query) {
           batch.push(path);
           if (batch.length === 32) await flush();
-        } else if (wanted.delete(noteId(id, path))) hits.push((await inspect(path))!);
+        } else if (paths.has(digest(path))) {
+          const hit = (await inspect(path))!;
+          wanted.delete(hit.uid);
+          hits.push(hit);
+        }
       }
       if (done()) break;
     }
@@ -237,5 +279,5 @@ export async function markdown(
   if (batch.length) await flush();
   signal.throwIfAborted();
   if (wanted.size) throw new Failure(404, "missing");
-  return hits;
+  return query && incomplete ? { hits, incomplete: true } : { hits };
 }

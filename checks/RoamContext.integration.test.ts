@@ -50,7 +50,7 @@ for (const scenario of ["simple", "queued_turn", "message_steering", "vault", "q
               graph: "Studio",
               graphId,
               path: "Plans/001.md",
-              uid: "rv1_" + graphId + "_" + "a".repeat(43),
+              uid: "rv1_" + graphId + "_" + "a".repeat(43) + "_" + "b".repeat(43),
               title: "Project outline",
               text: fact,
             }
@@ -75,6 +75,11 @@ for (const scenario of ["simple", "queued_turn", "message_steering", "vault", "q
         const projected = projectComposerContextForProvider({ text, records: context.records });
         assert.isFalse(projected.includes("unselected note"));
         if (vault) {
+          const unsupported = Schema.decodeUnknownSync(OrchestrationMessageContext)({
+            version: 1,
+            records: [{ ...records[0], version: 2 }],
+          });
+          assert.deepEqual(unsupported.records, []);
           assert.include(projected, "Plans/001.md");
           assert.include(projected, "Studio");
           selected.text = "Changed after queue";

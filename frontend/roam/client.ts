@@ -110,11 +110,11 @@ async function request(
   graph: Session["graphs"][number],
   body: object,
   signal?: AbortSignal,
-): Promise<RoamHit[]> {
+) {
   check(s);
-  let hits;
+  let hits, incomplete;
   try {
-    ({ hits } = await read(s, { ...body, id: graph.id }, signal));
+    ({ hits, incomplete } = await read(s, { ...body, id: graph.id }, signal));
   } catch (err) {
     if (err instanceof Error && err.message === "stale")
       await manage({ action: "list" }).then(applyCatalog);
@@ -136,7 +136,12 @@ async function request(
     )
   )
     throw new Error("Invalid results");
-  return hits.map((h) => (graph.id === "legacy-" + graph.name ? h : { ...h, graphId: graph.id }));
+  return {
+    hits: (hits as RoamHit[]).map((h) =>
+      graph.id === "legacy-" + graph.name ? h : { ...h, graphId: graph.id },
+    ),
+    incomplete: incomplete === true,
+  };
 }
 export type Results = { hits: RoamHit[]; failed: string[] };
 export function interleave(groups: RoamHit[][]) {
@@ -148,27 +153,36 @@ export function interleave(groups: RoamHit[][]) {
     }
   return hits;
 }
+export type Suggestions = Results & { groups: RoamHit[][]; incomplete: string[] };
 export async function search(
   s: Session,
   kind: Exclude<RoamKind, "vault">,
   fragment: string,
   signal: AbortSignal,
-  progress?: (result: Results) => void,
-  online = false,
+  progress?: (result: Suggestions) => void,
+  onlineOnly = false,
 ) {
   const folders = kind === "page" ? (s.folders ?? []) : [];
-  const sources = folders.length
-    ? [...s.graphs.filter((g) => online || g.connection === "desktop"), ...folders]
-    : s.graphs;
+  const sources = onlineOnly
+    ? s.graphs.filter((g) => g.connection !== "desktop")
+    : folders.length
+      ? [...s.graphs.filter((g) => g.connection === "desktop"), ...folders]
+      : s.graphs;
   const groups: RoamHit[][] = sources.map(() => []);
   const failed: string[] = [];
-  const result = () => ({ hits: interleave(groups), failed: [...failed] });
+  const incomplete: string[] = [];
+  const result = () => ({
+    hits: interleave(groups),
+    groups: [...groups],
+    failed: [...failed],
+    incomplete: [...incomplete],
+  });
   await Promise.all(
     sources.map(async (graph, i) => {
       try {
-        groups[i] = (await request(s, graph, { action: "search", kind, fragment }, signal)).filter(
-          (h) => h.kind === kind || h.kind === "vault",
-        );
+        const response = await request(s, graph, { action: "search", kind, fragment }, signal);
+        if (response.incomplete) incomplete.push(graph.name);
+        groups[i] = response.hits.filter((h) => h.kind === kind || h.kind === "vault");
       } catch {
         failed.push(graph.name);
       }
@@ -200,7 +214,8 @@ export async function lookup(s: Session, refs: Target[], signal?: AbortSignal): 
   const hits = await Promise.all(
     [...batches].map(async ([graph, batch]) => {
       try {
-        return await request(s, graph, { action: "resolve", refs: [...batch.values()] }, signal);
+        return (await request(s, graph, { action: "resolve", refs: [...batch.values()] }, signal))
+          .hits;
       } catch {
         failed.push(graph.name);
         return [];

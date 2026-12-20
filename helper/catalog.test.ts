@@ -3,6 +3,9 @@ import { request } from "node:http";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
+  chmodSync,
+  opendirSync,
+  renameSync,
   realpathSync,
   mkdirSync,
   symlinkSync,
@@ -296,7 +299,7 @@ test("vault paths stay local and fresh policies apply to both headers and select
   put("Plans/.gitignore", "!*.md\nprivate.md\n");
   put(
     ".obsidian/app.json",
-    JSON.stringify({ userIgnoreFilters: ["Archive/", "Plans/tmp", "/draft\\.md$/"] }),
+    JSON.stringify({ userIgnoreFilters: ["Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"] }),
   );
   for (const path of [
     "Plans/private.md",
@@ -323,7 +326,7 @@ test("vault paths stay local and fresh policies apply to both headers and select
         signal(),
       )
     ).hits;
-  const uid = noteId(id, "Plans/001.MD");
+  const uid = noteId(id, "Plans/001.MD", statSync(join(root, "Plans/001.MD"), { bigint: true }));
   const hit = {
     graph: "Notes",
     uid,
@@ -354,7 +357,10 @@ test("vault paths stay local and fresh policies apply to both headers and select
     ".hidden/y.md",
     "Plans/alias.md",
   ])
-    await assert.rejects(read(noteId(id, path)), /missing/);
+    await assert.rejects(
+      read(noteId(id, path, statSync(join(root, path), { bigint: true }))),
+      /missing/,
+    );
   await assert.rejects(read("../001.MD"), /invalid-input/);
   put("Plans/.gitignore", "001.MD");
   await assert.rejects(read(uid), /missing/);
@@ -364,7 +370,7 @@ test("vault paths stay local and fresh policies apply to both headers and select
   await assert.rejects(read(uid), /missing/);
   rmSync(join(root, "Plans/.gitignore"));
   symlinkSync(join(root, ".gitignore"), join(root, "Plans/.gitignore"));
-  await assert.rejects(search("other"));
+  assert.deepEqual(await search("other"), []);
 });
 
 test("a vault lookup walks once, stops at the last selection and never inspects other bodies", async (t) => {
@@ -374,7 +380,7 @@ test("a vault lookup walks once, stops at the last selection and never inspects 
   for (let i = 0; i < 12; i++) writeFileSync(join(root, "note" + i + ".md"), "text");
   const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
   const counts = { entries: 0, headers: 0, bodies: 0 };
-  const hits = await markdown(
+  const { hits } = await markdown(
     folder,
     { action: "search", kind: "page", fragment: "note" },
     signal(),
@@ -385,7 +391,9 @@ test("a vault lookup walks once, stops at the last selection and never inspects 
   const refs = [hits[2], hits[0], hits[2]].map(({ uid }) => ({ kind: "vault", uid }));
   const bodyCounts = { entries: 0, headers: 0, bodies: 0 };
   assert.deepEqual(
-    (await markdown(folder, { action: "resolve", refs }, signal(), bodyCounts)).map((h) => h.uid),
+    (await markdown(folder, { action: "resolve", refs }, signal(), bodyCounts)).hits.map(
+      (h) => h.uid,
+    ),
     [hits[0].uid, hits[2].uid],
   );
   assert.deepEqual(bodyCounts, { entries: 3, headers: 0, bodies: 2 });
@@ -394,4 +402,107 @@ test("a vault lookup walks once, stops at the last selection and never inspects 
     /abort/i,
   );
   assert.equal(bodyCounts.bodies, 2);
+});
+
+test("version 2 grants survive adding a vault and rollback requires removing it first", async (t) => {
+  const { dir, vault, source, change } = fixture(t);
+  const file = join(dir, "graphs.json");
+  const old = await change("save", { name: "Demo", token, scope });
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  delete saved.folders;
+  writeFileSync(file, JSON.stringify(saved));
+  const migrated = openCatalog(dir, vault, source);
+  assert.deepEqual(migrated.list(), old);
+  const next = await migrated.manage(
+    { action: "folder", root: dir, revision: old.revision },
+    signal(),
+  );
+  const catalog = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(catalog.version, 3);
+  assert.deepEqual(catalog.entries, saved.entries);
+  assert.deepEqual(openCatalog(dir, vault, source).list(), next);
+  await migrated.manage(
+    { action: "remove", id: next.folders[0].id, revision: next.revision },
+    signal(),
+  );
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 2);
+  writeFileSync(file, JSON.stringify({ ...catalog, version: 4 }));
+  assert.throws(() => openCatalog(dir, vault, source), /Invalid graph catalog/);
+});
+
+test("an exact title outranks more than a batch of partial matches", async (t) => {
+  const { dir, change } = fixture(t);
+  const root = join(dir, "Studio");
+  mkdirSync(root);
+  for (let i = 0; i < 48; i++) writeFileSync(join(root, "Project outline " + i + ".md"), "");
+  const entries = opendirSync(root, { bufferSize: 128 });
+  let path = "";
+  for (let entry; (entry = entries.readSync());) path = entry.name;
+  entries.closeSync();
+  writeFileSync(join(root, path), "---\ntitle: Project outline\n---\n");
+  const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+  const { hits } = await markdown(
+    folder,
+    { action: "search", kind: "page", fragment: "PROJECT OUTLINE" },
+    signal(),
+  );
+  assert.equal(hits.length, 8);
+  assert.equal(hits[0].path, path);
+});
+
+test("unreadable siblings and blocked subtrees are isolated, root policy and selected reads fail closed", async (t) => {
+  const { dir, change, catalog } = fixture(t);
+  const root = join(dir, "Studio");
+  mkdirSync(join(root, "Broken"), { recursive: true });
+  const good = join(root, "Project.md");
+  writeFileSync(good, "chosen");
+  writeFileSync(join(root, "Project other.md"), "unrelated", { mode: 0 });
+  writeFileSync(join(root, "Broken/Project.md"), "excluded");
+  mkdirSync(join(root, "Broken/.gitignore"));
+  const { id } = (await change("folder", { root })).folders[0];
+  const { revision } = await change("grant", { id, scope, enabled: true });
+  const search = () =>
+    catalog.read(
+      scope,
+      revision,
+      { id, action: "search", kind: "page", fragment: "project" },
+      signal(),
+    );
+  const result = await search();
+  assert.equal("incomplete" in result && result.incomplete, true);
+  assert.deepEqual(
+    result.hits.map((h) => h.title),
+    ["Project"],
+  );
+  const read = () =>
+    catalog.read(scope, revision, { id, action: "resolve", refs: result.hits }, signal());
+  assert.equal((await read()).hits[0].text, "chosen");
+  chmodSync(good, 0);
+  await assert.rejects(read(), { code: "EACCES" });
+  chmodSync(good, 0o600);
+  mkdirSync(join(root, ".gitignore"));
+  await assert.rejects(search(), /Invalid policy/);
+  await assert.rejects(read(), /Invalid policy/);
+});
+
+test("a replacement at the selected path is rejected before reading its body", async (t) => {
+  const { dir, change } = fixture(t);
+  const root = join(dir, "Studio");
+  mkdirSync(root);
+  const path = join(root, "Project.md");
+  writeFileSync(path, "original");
+  const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+  const search = () =>
+    markdown(folder, { action: "search", kind: "page", fragment: "project" }, signal());
+  const { hits: refs } = await search();
+  assert.equal(refs[0].uid.length, 128);
+  const counts = { entries: 0, headers: 0, bodies: 0 };
+  const read = () => markdown(folder, { action: "resolve", refs }, signal(), counts);
+  writeFileSync(path, "edited in place");
+  assert.equal((await read()).hits[0].text, "edited in place");
+  renameSync(path, path + ".bak");
+  writeFileSync(path, "unrelated replacement");
+  await assert.rejects(read(), /missing/);
+  assert.equal(counts.bodies, 1);
+  assert.notEqual((await search()).hits[0].uid, refs[0].uid);
 });

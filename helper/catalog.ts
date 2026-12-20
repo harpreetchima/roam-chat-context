@@ -5,13 +5,13 @@ import { isAbsolute, join } from "node:path";
 import { execFile } from "node:child_process";
 import { connectGraph, Failure, type Graph, validName } from "./roam.ts";
 import { connectionKind, normalizeToken, type Connection } from "./token.ts";
-import { requireInput, reference } from "./input.ts";
+import { requireInput, reference, resolutionBatch, searchFragment } from "./input.ts";
 import { allowsProject, scopeEnvironment, validScope, type ProjectAccess } from "./access.ts";
 
 type Credential = { name: string; slot: string };
 type Entry = Credential & ProjectAccess & { id: string; checked: number; connection?: Connection };
 type Manifest = {
-  version: 2;
+  version: 2 | 3;
   revision: number;
   entries: Entry[];
   folders: Folder[];
@@ -118,12 +118,12 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   try {
     db = JSON.parse(readFileSync(file, "utf8"));
     requireInput(
-      db.version === 2 &&
+      (db.version === 2 || db.version === 3) &&
         Array.isArray(db.entries) &&
         Array.isArray(db.pending) &&
         Number.isSafeInteger(db.revision),
     );
-    if (db.folders === undefined) db.folders = [];
+    if (db.version === 2 && db.folders === undefined) db.folders = [];
     requireInput(Array.isArray(db.folders));
     for (const row of db.folders) {
       requireInput(
@@ -181,6 +181,8 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
     };
   }
   function commit(next: Manifest) {
+    // A pre-vault helper must reject catalogs with folder grants on rollback.
+    next.version = next.folders.length ? 3 : 2;
     atomic(file, next);
     db = next;
   }
@@ -323,32 +325,22 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
     if (!current.has(entry.id)) current.set(entry.id, new AbortController());
     signal = AbortSignal.any([signal, current.get(entry.id)!.signal]);
     if ("root" in entry) {
-      const hits = await markdown(entry, body, signal);
+      const result = await markdown(entry, body, signal);
       if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
-      return { hits };
+      return result;
     }
     const graph = await load(entry);
     signal.throwIfAborted();
     let hits;
     if (body.action === "search") {
-      const { kind, fragment } = body;
-      requireInput(
-        (kind === "block" || kind === "page") &&
-          typeof fragment === "string" &&
-          fragment.trim().length >= 2 &&
-          fragment.length <= 160,
-      );
+      const { kind } = body;
+      requireInput(kind === "block" || kind === "page");
+      const fragment = searchFragment(body.fragment);
       hits = (await graph.search(kind, fragment, signal))
         .slice(0, 8)
         .map((hit) => ({ ...hit, text: hit.text.slice(0, 200) }));
     } else {
-      requireInput(
-        body.action === "resolve" &&
-          Array.isArray(body.refs) &&
-          body.refs.length > 0 &&
-          body.refs.length <= 50,
-      );
-      hits = await graph.resolve(body.refs.map(reference), signal);
+      hits = await graph.resolve(resolutionBatch(body).map(reference), signal);
     }
     if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
     return { hits };
