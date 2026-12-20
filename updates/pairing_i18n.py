@@ -3,7 +3,7 @@
 import json
 
 
-PAIRING_KEY = "9466b553be3df3d3"
+PAIRING_KEY = "5149e865f51d3dfc"
 PAIRING_TRANSLATIONS = {
     "de": "Der Pairing-Code ist ungültig oder abgelaufen. Führe ./roam.sh connect im Connector-Checkout aus und gib anschließend innerhalb von zehn Minuten einen neuen Code ein.",
     "en": "Pairing code is invalid or expired. Run ./roam.sh connect from the connector checkout, then enter a new code within ten minutes.",
