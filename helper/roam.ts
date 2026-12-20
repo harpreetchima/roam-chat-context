@@ -1,3 +1,5 @@
+import { Agent, request } from "node:http";
+import { connectionKind, normalizeToken } from "./token.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -114,38 +116,103 @@ async function desktopPort(file: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return 3333;
   }
-  throw new Failure(400, "invalid-config");
+  throw new Failure(400, "desktop-config");
+}
+
+// Node's global fetch and HTTP agent may inherit HTTP_PROXY. This agent has
+// no proxy configuration. The request never follows a Location header.
+const direct = new Agent({ keepAlive: false });
+type DesktopSend = (url: string, init: RequestInit) => Promise<Response>;
+
+const localPost: DesktopSend = (url, init) =>
+  new Promise((resolve, reject) => {
+    const req = request(
+      url,
+      {
+        agent: direct,
+        method: "POST",
+        headers: Object.fromEntries(new Headers(init.headers)),
+        signal: init.signal ?? undefined,
+      },
+      (res) => {
+        const status = res.statusCode ?? 502;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        const limit = status === 200 ? 8 * 1024 * 1024 : 16384;
+        res.on("error", reject);
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > limit) res.destroy(new Failure(502, "malformed"));
+          else chunks.push(chunk);
+        });
+        res.on("end", () => {
+          if (status < 200 || status > 599) return reject(new Failure(502, "malformed"));
+          resolve(
+            new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), {
+              status,
+            }),
+          );
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(init.body as string);
+  });
+
+type Envelope = { success?: boolean; error?: { code?: unknown }; result?: unknown };
+function desktopError(status: number, code: unknown): Failure {
+  if (status >= 300 && status < 400) return new Failure(502, "redirect");
+  if (status === 429) return new Failure(429, "rate-limited");
+  switch (code) {
+    case "VERSION_MISMATCH":
+    case "UNKNOWN_ACTION":
+      return new Failure(502, "desktop-version");
+    case "INSUFFICIENT_SCOPE":
+      return new Failure(403, "read-scope");
+    case "WRONG_GRAPH_TYPE":
+    case "INVALID_TOKEN_FORMAT":
+    case "TOKEN_NOT_FOUND":
+    case "MISSING_TOKEN":
+      return new Failure(403, "desktop-token");
+    default:
+      return [401, 403].includes(status)
+        ? new Failure(403, "desktop-token")
+        : new Failure(502, "desktop-unavailable");
+  }
 }
 
 // Roam Desktop handles the open graph. Local credentials never use the hosted API.
 export function connectGraph(
   name: string,
   token: string,
-  send: typeof fetch = fetch,
+  send?: typeof fetch,
   portFile = join(homedir(), ".roam-local-api.json"),
 ): Graph {
-  if (!token.startsWith("roam-graph-local-token-")) return cloud(name, token, send);
-  if (!validName(name) || !/^roam-graph-local-token-[\w-]{1,1024}$/.test(token))
-    throw new Failure(400, "invalid-config");
+  const kind = connectionKind(token);
+  if (!validName(name) || !kind) throw new Failure(400, "invalid-config");
+  token = normalizeToken(token);
+  if (kind === "cloud") return cloud(name, token, send);
+  // Tests can inject an isolated responder. Production always uses the direct agent.
+  const post = send && send !== fetch ? send : localPost;
 
   async function call(action: "q" | "data.ai.search", args: unknown[], signal: AbortSignal) {
     const port = await desktopPort(portFile);
-    const response = await send(`http://127.0.0.1:${port}/api/${name}`, {
-      method: "POST",
-      redirect: "error",
-      signal,
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ action, args, expectedApiVersion: "1.1.5" }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      if ([401, 403].includes(response.status)) throw new Failure(403, "reauthorize");
-      if (response.status === 429) throw new Failure(429, "rate-limited");
-      throw new Failure(502, "backend");
+    try {
+      const response = await post(`http://127.0.0.1:${port}/api/${name}`, {
+        method: "POST",
+        redirect: "error",
+        signal,
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ action, args, expectedApiVersion: "1.1.5" }),
+      });
+      const data = (await response.json().catch(() => null)) as Envelope | null;
+      if (!response.ok || data?.success !== true)
+        throw desktopError(response.status, data?.error?.code);
+      return data.result;
+    } catch (err) {
+      if (err instanceof Failure) throw err;
+      throw new Failure(502, "desktop-unavailable");
     }
-    const data = (await response.json()) as { success?: boolean; result?: unknown };
-    if (data?.success !== true) throw new Failure(502, "backend");
-    return data.result;
   }
 
   return graphReader(name, {
@@ -227,7 +294,7 @@ function graphReader(name: string, reader: Reader): Graph {
         ids.map((uid) => ({ kind, uid })),
         signal,
       );
-      return ids.flatMap((uid) => hits.filter((h) => h.uid === uid)).slice(0, 8);
+      return ids.flatMap((uid) => hits.find((h) => h.uid === uid) ?? []).slice(0, 8);
     },
   };
 }

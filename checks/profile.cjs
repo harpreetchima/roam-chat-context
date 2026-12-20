@@ -62,18 +62,26 @@ async function check() {
       );
     }
     await win.loadURL(origin + "/");
-    const code = phase === "enroll" ? readFileSync(join(dir, "code"), "utf8") : "";
-    const input = JSON.stringify({ port, phase, code });
+    const native = scheme === "t3code" && phase !== "restore";
+    const descriptor = native ? readFileSync(join(dir, "approval.json"), "utf8") : "";
+    const code = phase === "enroll" && !native ? readFileSync(join(dir, "code"), "utf8") : "";
+    const input = JSON.stringify({ port, phase, code, descriptor });
     const script = readFileSync(join(dir, "transport.js"), "utf8");
     const result = await win.webContents.executeJavaScript(
       script + "\n(" + probe.toString() + ")(" + input + ")",
     );
-    assert.equal(result, "Monday.");
+    assert.equal(result.word, phase === "storage" ? "storage" : "Monday.");
+    if (native) {
+      assert.equal(result.fingerprint, readFileSync(join(dir, "fingerprint"), "utf8"));
+      assert.equal(result.lostReply, phase === "enroll");
+    }
     console.log("PASS profile", scheme, phase);
   }
   win.destroy();
 }
-async function probe({ port, phase, code }) {
+async function probe({ port, phase, code, descriptor }) {
+  let fingerprint;
+  let lostReply = false;
   window.desktopBridge = { getLocalEnvironmentEnabled: () => true };
   const real = window.fetch;
   const token = "roam-graph-token-FAKEONLY";
@@ -86,10 +94,30 @@ async function probe({ port, phase, code }) {
     )
       throw new Error("Unsafe fixture transfer");
     requests++;
-    return real(url.replace(":39548/", ":" + port + "/"), init);
+    const pending = real(url.replace(":39548/", ":" + port + "/"), init);
+    // Lose the actual confirmation response after the helper commits.
+    if (descriptor && !lostReply && url.endsWith("/rpc")) {
+      return pending.then(async response => {
+        if (!response.ok) throw new Error("Confirmation failed");
+        await response.text();
+        lostReply = true;
+        throw new TypeError("Lost reply");
+      });
+    }
+    return pending;
   };
   const scope = JSON.stringify(["env", "project"]);
-  if (phase === "enroll") await connector.authorize(code);
+  if (descriptor) {
+    if (phase === "storage") {
+      IDBObjectStore.prototype.put = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    }
+    try {
+      await connector.connect(descriptor, value => { fingerprint = value; }, AbortSignal.timeout(8000));
+    } catch (error) {
+      if (phase !== "storage" || error.message !== "storage") throw error;
+      return { word: error.message, fingerprint, lostReply };
+    }
+  } else if (phase === "enroll") await connector.authorize(code);
   let state = await connector.manage({ action: "list" });
   if (!state.graphs.length)
     state = await connector.manage({
@@ -140,7 +168,7 @@ async function probe({ port, phase, code }) {
       if (err.message !== "authorize") throw err;
     }
   }
-  return first.hits[0].text.split(" ").at(-1);
+  return { word: first.hits[0].text.split(" ").at(-1), fingerprint, lostReply };
 }
 check().then(
   () => app.quit(),

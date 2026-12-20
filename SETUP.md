@@ -4,7 +4,7 @@ For a first installation and graph access, follow the [README](README.md). Run c
 
 ## macOS on Apple silicon
 
-Roam Chat Context 0.11.0 requires the signed **/Applications/T3 Code (Beta).app** stable v0.1.16 on arm64. It checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the [pinned release](https://github.com/pingdotgg/t3code/tree/v0.1.16). The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
+Use the signed **/Applications/T3 Code (Beta).app** for Apple silicon, stable [v0.1.16](https://github.com/pingdotgg/t3code/tree/v0.1.16) or [v0.1.17](https://github.com/pingdotgg/t3code/tree/v0.1.17). The installer checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the matching release. The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
 
 Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, two builds, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
 
@@ -19,19 +19,21 @@ python3.11 -m venv .venv
 
 Use `./install.sh --prepare-only` before installation to stage and verify without installing the LaunchAgent. The full installation can reuse the verified build. Test windows may briefly appear. They use synthetic notes and disposable profiles. The offline tests use a deny-by-default macOS sandbox, mock Chromium Keychain, isolated T3 home, private temporary checkout and separate user data. macOS cannot nest Electron’s process sandbox inside this policy. The test processes use `--no-sandbox` inside the outer policy. The installed desktop’s normal launch and Gatekeeper settings stay unchanged. If the sandbox probe fails, stop and review the error.
 
-The installer starts a per-user helper at login. It leaves your live frontend selection alone. **Save your drafts** before switching. In T3 choose **View → Use Custom Frontend…**, paste the printed path (normally `~/.local/share/roam-chat-context-frontend`) and choose **Trust and Use** if you trust the code. This reloads the window and replaces any earlier selection. Open **Settings → Roam Research** and follow [Connect a graph](README.md#connect-a-graph). Run `./roam.sh connect` locally to display the one-time code. Enter a read-only key only in Settings.
+The installer starts a per-user helper at login. It leaves your live frontend selection alone. **Save your drafts** before switching. In T3 choose **View → Use Custom Frontend…**, paste the printed path (normally `~/.local/share/roam-chat-context-frontend`) and choose **Trust and Use** if you trust the code. This reloads the window and replaces any earlier selection. Open **Settings → Roam Research** and follow [Connect a graph](README.md#connect-a-graph). Use **Connect this device** when prompted in Settings. Never paste a token or code into chat.
 
 ### Manual checks and recovery on the Mac
+
+Use the exact version shown in T3. These examples use v0.1.17. For v0.1.16, substitute that version in both verification and rollback commands. When upgrading from connector 0.11.0, save drafts and run `./install.sh` in the updated checkout. The verified build can update the original Mac loader while retaining the v0.1.16 selection. An unrecognized or modified loader stops the upgrade. Restore the bundled frontend and inspect the managed folder before retrying.
 
 ```bash
 ./roam.sh status
 ./nightly.sh status
-./nightly.sh verify-live v0.1.16
+./nightly.sh verify-live v0.1.17
 ./nightly.sh check --dry-run
 ./nightly.sh check
 ```
 
-The historical `nightly.sh` name applies on both platforms. On macOS, checks run only on demand for the pinned stable release. “Automatic activation” in status means publishing a verified build to the managed folder after a manual check. The Mac has no update timer. T3 can reload a watched folder when it changes, so save drafts before publishing. Use `./nightly.sh manual` to stage only, then `./nightly.sh auto` to publish. To go back to a previously verified same-version build, run `./nightly.sh rollback v0.1.16` when a backup exists.
+The historical `nightly.sh` name applies on both platforms. On macOS, checks run only on demand for the pinned stable release. “Automatic activation” in status means publishing a verified build to the managed folder after a manual check. The Mac has no update timer. T3 can reload a watched folder when it changes, so save drafts before publishing. Use `./nightly.sh manual` to stage only, then `./nightly.sh auto` to publish. To go back to a previously verified same-version build, run `./nightly.sh rollback v0.1.17` when a backup exists.
 
 For an unsupported app version or failed integrity check, choose **View → Restore Bundled Frontend** and wait for a reviewed matching port. The loader tries a verified previous build for the same version and otherwise offers bundled recovery. Re-select the managed folder after recovery. Leave signature, version and sandbox checks enabled.
 
@@ -57,9 +59,16 @@ tag=$(t3 --version | cut -d' ' -f2)
 
 The helper should be enabled and active. Verification checks the matching build on disk, its loader and asset hashes. An open window can still be using an older version. Check the actual window under **Settings → Roam Research**. **Test connection** performs a new read. For an end-to-end check, use an empty draft in an authorized project. Type `[[` and two letters from a known harmless page, then cancel and clear just that draft. Do the same with `((` for blocks. Those searches contact Roam. Neither requires sending a model message.
 
-For a local token, open and unlock the graph in Roam Desktop on the computer where you created the token. Check that you chose **Local API Tokens** and granted read access. The helper uses the port in `~/.roam-local-api.json` (default 3333 if the file is absent) and contacts only `127.0.0.1` for this graph. It uses Roam Desktop API 1.1. If you switch token types, use **Replace key** and test again. You can keep your existing T3 pairing.
+### Recover a connection
 
-If Settings is missing, check the running app’s version against the CLI and confirm the managed folder is selected. If the keyring is locked, unlock it, run `./roam.sh restart` and click **Reconnect**. Use `./roam.sh connect` only for a new or forgotten profile. **Replace key** tests a replacement before switching. **Project access** applies independently to each graph. If several graphs match a reference, select the source explicitly.
+- **Settings is missing or the helper is unavailable.** Check the running version against your selected frontend. Run `./roam.sh status` in the connector checkout. Unlock the keyring if needed, run `./roam.sh restart` and choose **Reconnect**. Existing profiles need no new approval.
+- **The dialog did not appear.** Use a graphical login and retry **Connect this device**. If you use a custom state directory, have an older helper, or need to replace a paired profile, choose **Use a pairing code instead**. Run `./roam.sh connect` in the connector checkout and enter the code under **One-time pairing code** within ten minutes. Choose **Connect Roam**. Only the latest code works. A successful manual connection revokes the previous profile. **Forget this device** leaves graph credentials and project access intact.
+- **Token rejected.** Confirm the graph name and create a read-only token under Roam **Settings → Graph**. Use **API Tokens** for Cloud or **Local API Tokens** for Desktop. Enter it only under **Add graph** or **Replace key**. Older connections without a label can be identified by testing their saved token. This identification lasts until the helper restarts. Saving a replacement persists the label.
+- **Desktop unavailable.** Open and unlock the graph in Roam Desktop on the computer that created the token. Check for Roam Desktop updates if the API version is incompatible. The helper targets API 1.1 and reads the integer port in `~/.roam-local-api.json`. Only a missing file selects port 3333. A bad file, redirect, timeout or closed graph stops the request. No proxy configuration is needed.
+- **Encrypted hosted graphs.** Use Desktop with a read-only Local API Token. Keep the encrypted graph open and unlocked. See the [live helper check](DESIGN.md#implementation-results). Roam’s separate offline graph type is outside this integration.
+- **Ambiguous reference.** Select the source explicitly. To keep searches on this computer, exclude Cloud graphs in **Project access** for the project. Cited material can still go to your model provider.
+
+Use a trusted local account. Approve a prompt only after you choose **Connect this device** yourself. Compare the fingerprint even when there is just one T3 window. A numeric loopback address limits the destination of a Desktop read, but another local process could occupy Roam’s port. Protect your account and use a dedicated token you can revoke.
 
 ## Control updates
 
@@ -106,7 +115,7 @@ The following paths show the defaults. XDG environment variables can change them
 | `~/Library/LaunchAgents/com.roam-chat-context.helper.plist` | macOS helper job. The private pairing and ready files are under the helper state directory in `runtime/roam-chat-context/`. |
 | macOS login Keychain | Local generic passwords for `roam-chat-context-v2`, one random slot per key. The Swift bridge builds in `.tools/` in the checkout. |
 | `~/.config/systemd/user/` | `roam-chat-context.service` and optional `roam-chat-context-update.service` and `.timer` |
-| `~/.local/state/roam-chat-context/` | Private enrollment and graph metadata. Keep this directory private. |
+| `~/.local/state/roam-chat-context/` | Private profile and graph metadata. The helper also writes its current public key and startup identifier to `approval.json`. Keep this directory private. |
 | Secret Service | API keys under `roam-chat-context-v2` |
 | `~/.local/state/roam-chat-context-updater/` | Build receipts, logs, staged builds and selected update mode |
 | `~/.cache/roam-chat-context-updater/` | Downloaded browser, runtime, package cache and disposable work |

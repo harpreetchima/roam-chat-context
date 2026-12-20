@@ -76,4 +76,4 @@ fi
 ./nightly.sh auto
 ./roam.sh install
 if (( ${#schedule[@]} )); then ./nightly.sh "${schedule[@]}"; fi
-printf '%s\n' 'For a new profile, open Settings → Roam Research and run ./roam.sh connect.'
+printf '%s\n' 'Open Settings → Roam Research → Connect this device. For manual pairing, use ./roam.sh connect.'

@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { desktopVault, openCatalog } from "./catalog.ts";
+import { nativeApproval } from "./approval.ts";
 import { listenV2 } from "./listener.ts";
 import { connectorPort } from "./wire.ts";
 process.umask(0o077);
@@ -14,6 +15,7 @@ rmSync(code, { force: true });
 const catalog = openCatalog(dir, desktopVault);
 const listener = await listenV2(catalog, dir, {
   port: connectorPort,
+  approve: nativeApproval,
   onCode: (value) => {
     rmSync(code, { force: true });
     if (value) writeFileSync(code, value, { flag: "wx", mode: 0o600 });

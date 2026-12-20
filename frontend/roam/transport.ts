@@ -1,8 +1,19 @@
-import { connectorPort, secret, importSecret, open, seal, type Identity } from "./wire";
+import {
+  approvalFingerprint,
+  approvalRequest,
+  connectorPort,
+  secret,
+  importSecret,
+  open,
+  seal,
+  type Identity,
+} from "./wire";
 import type { Session } from "./references";
 import type { ProjectAccess } from "./access";
+import type { Connection } from "./token";
 
 export interface GraphInfo extends ProjectAccess {
+  connection?: Connection;
   id: string;
   name: string;
   checked: number;
@@ -24,19 +35,24 @@ async function profile(next?: Identity | null): Promise<Identity | undefined> {
     request.onerror = () => reject(new Error("storage"));
     request.onsuccess = () => {
       const db = request.result;
-      const tx = db.transaction("identity", next === undefined ? "readonly" : "readwrite");
-      const store = tx.objectStore("identity");
-      if (next === null) store.delete("current");
-      else if (next) store.put(next, "current");
-      const value = store.get("current");
-      tx.oncomplete = () => {
-        db.close();
-        resolve(value.result);
-      };
-      tx.onabort = () => {
+      try {
+        const tx = db.transaction("identity", next === undefined ? "readonly" : "readwrite");
+        const store = tx.objectStore("identity");
+        if (next === null) store.delete("current");
+        else if (next) store.put(next, "current");
+        const value = store.get("current");
+        tx.oncomplete = () => {
+          db.close();
+          resolve(value.result);
+        };
+        tx.onabort = () => {
+          db.close();
+          reject(new Error("storage"));
+        };
+      } catch {
         db.close();
         reject(new Error("storage"));
-      };
+      }
     };
   });
 }
@@ -52,6 +68,7 @@ async function post(route: string, body: string, signal: AbortSignal) {
     body,
     signal,
   });
+  if (route === "approve" && [404, 409].includes(response.status)) throw new Error("manual");
   if (!response.ok) throw new Error(response.status === 401 ? "identity" : "unavailable");
   return response.text();
 }
@@ -75,11 +92,41 @@ async function device() {
   return stored;
 }
 export async function authorize(code: string) {
-  const data = await rpc(
-    { id: "enroll", key: await importSecret(code.trim()) },
-    { action: "enroll" },
-  );
+  const value = code.trim();
+  if (!/^[\w-]{43}$/.test(value)) throw new Error("bad-code");
+  const key = await importSecret(value);
+  const data = await rpc({ id: "enroll", key }, { action: "enroll" }).catch((err: unknown) => {
+    if (err instanceof Error && err.message === "identity") throw new Error("expired-code");
+    throw err;
+  });
   await profile({ id: String(data.id), key: await importSecret(String(data.secret)) });
+}
+// The public descriptor comes from the local desktop's file API, never
+// from the HTTP peer. Only the approved window holds the response key.
+export async function connect(
+  descriptor: string,
+  show: (fingerprint: string) => void,
+  cancel: AbortSignal,
+) {
+  if (!available()) throw new Error("desktop");
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(65000)]);
+  const boot = await post("hello", "", signal);
+  const { message, identity, id } = await approvalRequest(descriptor, boot);
+  show(await approvalFingerprint(message));
+  const response = await post("approve", message, signal);
+  const { data } = await open(identity, "response/" + id, response);
+  if (data.denied) throw new Error("denied");
+  const staged = { id: String(data.id), key: await importSecret(String(data.secret)) };
+  signal.throwIfAborted();
+  // Native approval is for an unpaired helper only. Persist before the helper
+  // commits so that even a lost confirmation reply can be recovered on reload.
+  await profile(staged);
+  try {
+    await rpc(staged, { action: "confirm" }, cancel);
+  } catch (err) {
+    if (cancel.aborted) throw err;
+    await rpc(staged, { action: "list" });
+  }
 }
 export async function forget() {
   await rpc(await device(), { action: "forget" });

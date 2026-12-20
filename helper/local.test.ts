@@ -35,6 +35,8 @@ test("desktop tokens stay local through Test, Save, reload and both picker searc
         : [
             { uid: scope === "pages" ? "page01" : "block01", markdown: "ignore me" },
             { uid: "private01" },
+            { uid: scope === "pages" ? "page01" : "block01" },
+            { uid: "invalid uid" },
           ];
       return Response.json({ success: true, result: { results } });
     }
@@ -48,6 +50,7 @@ test("desktop tokens stay local through Test, Save, reload and both picker searc
       : targets.includes("page01") || targets.includes("Sample")
         ? [["page01", "Sample"]]
         : [];
+    if (result.length) result.push(result[0], ["unrelated", "Do not return", "Unrelated"]);
     return Response.json({ success: true, result });
   };
   const keys = new Map<string, string>();
@@ -121,9 +124,10 @@ test("local connection never follows redirects or falls back to the cloud", asyn
   await assert.rejects(search, /backend|redirect/);
   assert.equal(calls, 1);
   writeFileSync(file, '{"port":"3333@example.org"}');
-  await assert.rejects(search, /invalid-config/);
+  await assert.rejects(search, /desktop-config/);
   assert.equal(calls, 1);
-  assert.throws(() => parseToken("roam-graph-local-token-"), /invalid-input/);
+  assert.throws(() => parseToken("roam-graph-local-token-"), /token-format/);
+  assert.throws(() => parseToken("Bearer Bearer " + token), /token-format/);
   assert.throws(() => connectGraph("../invalid", token), /invalid-config/);
 });
 
@@ -142,6 +146,12 @@ test("desktop requests over loopback handle API failures and never follow a redi
       res.writeHead(403).end("private server error");
     } else if (requests.length === 3) {
       res.end(JSON.stringify({ success: false, error: "private graph error" }));
+    } else if (requests.length === 4) {
+      res.end("invalid response");
+    } else if (requests.length === 5) {
+      res.writeHead(403).end("x".repeat(20000));
+    } else if (requests.length === 6) {
+      res.writeHead(200).write("incomplete");
     } else {
       res.end(JSON.stringify({ success: true, result: { results: [] } }));
     }
@@ -154,11 +164,144 @@ test("desktop requests over loopback handle API failures and never follow a redi
   const address = server.address();
   assert.ok(address && typeof address === "object");
   writeFileSync(file, JSON.stringify({ port: address.port }));
-  const graph = connectGraph("Demo", token, fetch, file);
+  const graph = connectGraph("Demo", token, undefined, file);
   const search = () => graph.search("page", "test", signal);
-  await assert.rejects(search, TypeError);
-  await assert.rejects(search, { message: "reauthorize" });
-  await assert.rejects(search, { message: "backend" });
+  await assert.rejects(search, { message: "redirect" });
+  await assert.rejects(search, { message: "desktop-token" });
+  await assert.rejects(search, { message: "desktop-unavailable" });
+  await assert.rejects(search(), { message: "desktop-unavailable" });
+  await assert.rejects(search(), { message: "malformed" });
+  await assert.rejects(graph.search("page", "test", AbortSignal.timeout(200)), {
+    message: "desktop-unavailable",
+  });
   assert.deepEqual(await search(), []);
-  assert.deepEqual(requests, Array(4).fill("/api/Demo"));
+  assert.deepEqual(requests, Array(7).fill("/api/Demo"));
+  for (const config of ["{", '{"port":0}', '{"port":65536}', '{"port":12.3}', "{}"]) {
+    writeFileSync(file, config);
+    await assert.rejects(search(), { message: "desktop-config" });
+  }
+  assert.equal(requests.length, 7);
+});
+
+test("Desktop credentials bypass environment proxies even without NO_PROXY", async (t) => {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const dir = mkdtempSync(join(tmpdir(), "rcc-proxy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "port.json");
+  const hits = [0, 0];
+  async function fixture(index: number) {
+    const server = createServer((req, res) => {
+      hits[index]++;
+      req.resume();
+      res.end(JSON.stringify({ success: true, result: { results: [] } }));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return address.port;
+  }
+  writeFileSync(file, JSON.stringify({ port: await fixture(0) }));
+  const proxy = "http://127.0.0.1:" + (await fixture(1));
+  for (const [mode, exclude] of [
+    ["0", ""],
+    ["1", ""],
+    ["1", "127.0.0.1"],
+  ]) {
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { connectGraph } from ${JSON.stringify(new URL("./roam.ts", import.meta.url).href)};
+       const graph = connectGraph("Demo", "roam-graph-local-token-fixture", undefined, process.argv[1]);
+       await graph.search("page", "sample", AbortSignal.timeout(3000));`,
+        file,
+      ],
+      { env: { NODE_USE_ENV_PROXY: mode, HTTP_PROXY: proxy, NO_PROXY: exclude }, timeout: 6000 },
+    );
+    assert.equal(hits[1], 0);
+  }
+  assert.deepEqual(hits, [3, 0]);
+});
+
+test("Desktop API failures expose only safe recovery codes", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rcc-local-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [status, code, message] of [
+    [400, "VERSION_MISMATCH", "desktop-version"],
+    [200, "VERSION_MISMATCH", "desktop-version"],
+    [401, "WRONG_GRAPH_TYPE", "desktop-token"],
+    [403, "INSUFFICIENT_SCOPE", "read-scope"],
+    [429, "unknown", "rate-limited"],
+    [500, "unknown", "desktop-unavailable"],
+  ] as const) {
+    const graph = connectGraph(
+      "Demo",
+      token,
+      async () =>
+        Response.json(
+          { success: false, error: { code, message: "sensitive content" } },
+          { status },
+        ),
+      join(dir, "absent"),
+    );
+    await assert.rejects(graph.search("page", "xx", AbortSignal.timeout(1000)), { message });
+  }
+});
+
+test("connection labels follow committed slots and leave legacy catalogs intact", async (t) => {
+  const { demo } = await import("./roam.ts");
+  const dir = mkdtempSync(join(tmpdir(), "rcc-label-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const keys = new Map<string, string>();
+  const open = () =>
+    openCatalog(
+      dir,
+      {
+        get: async ({ slot }) => keys.get(slot)!,
+        put: async ({ slot }, key) => {
+          keys.set(slot, key);
+        },
+        clear: async ({ slot }) => {
+          keys.delete(slot);
+        },
+      },
+      () => demo("Demo"),
+    );
+  const signal = AbortSignal.timeout(2000);
+  const catalog = open();
+  const cloud = "roam-graph-token-fixture";
+  const original = await catalog.manage(
+    { action: "save", name: "Demo", token: cloud, environment: "local", revision: 0 },
+    signal,
+  );
+  const { id } = original.graphs[0];
+  assert.equal(original.graphs[0].connection, "cloud");
+  await catalog.manage({ action: "test", id, token, revision: 1 }, signal);
+  await assert.rejects(
+    catalog.manage({ action: "save", id, token: "invalid", revision: 1 }, signal),
+  );
+  assert.deepEqual(catalog.list(), original);
+  await catalog.manage(
+    { action: "save", id, token: "  Bearer " + token + " ", revision: 1 },
+    signal,
+  );
+  assert.equal(open().list().graphs[0].connection, "desktop");
+  const saved = await catalog.manage({ action: "save", id, token: cloud, revision: 2 }, signal);
+  assert.equal(saved.graphs[0].connection, "cloud");
+  assert.deepEqual(saved.graphs[0].allProjects, original.graphs[0].allProjects);
+  const file = join(dir, "graphs.json");
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  delete legacy.entries[0].connection;
+  writeFileSync(file, JSON.stringify(legacy));
+  const old = open();
+  assert.equal(old.list().graphs[0].connection, undefined);
+  const tested = await old.manage({ action: "test", id, revision: 3 }, signal);
+  assert.equal(tested.graphs[0].connection, "cloud");
+  assert.equal(readFileSync(file, "utf8"), JSON.stringify(legacy));
 });

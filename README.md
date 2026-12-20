@@ -14,17 +14,17 @@ Suppose a block on `[[Venue notes]]` says *Confirm the venue by Friday.* To ask 
 | Type `[[Ven` and select **Venue notes** | The page title and source identifiers. The deadline stays on the page. |
 | Paste a block reference such as `((abc123XYZ))` | The matching block. If several graphs match, you choose the source. |
 
-A local helper searches your Roam graphs (collections of notes). For encrypted graphs, keep the graph open and unlocked in Roam Desktop. For unencrypted graphs, you can also use the cloud API with Roam closed. You keep your existing T3 desktop and load a matching chat interface. No separate T3 fork or Roam extension is required.
+A local helper searches your Roam graphs (collections of notes). T3 detects whether each graph uses Roam Desktop or Roam Cloud from the token you paste. You keep your existing T3 desktop and load a matching chat interface. No separate T3 fork or Roam extension is required.
 
 **Before connecting a graph**, decide which projects can search it. New graphs cover **all current and future local projects** by default. Each enabled graph receives search terms as you type. T3 saves cited context with sent and queued messages. Removing access later leaves those copies intact. Use backticks for literal examples.
 
 ## Before you start
 
-[Roam Chat Context 0.11.0](https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.11.0) supports two desktop configurations. [Existing graphs keep their permissions](#change-project-access) when you upgrade from 0.10.0.
+This guide describes the **unreleased** connector in this checkout. [Release 0.11.0](https://github.com/harpreetchima/roam-chat-context/tree/v0.11.0) uses manual pairing, supports Cloud only and requires v0.1.16 on Mac. [Existing graphs keep their permissions](#change-project-access) when you upgrade.
 
 | Platform | Required T3 desktop | Frontend update checks |
 | --- | --- | --- |
-| [Apple silicon Mac](#macos-on-apple-silicon) | Signed **T3 Code (Beta)** stable **v0.1.16** in `/Applications` | Manual, for that exact build only |
+| [Apple silicon Mac](#macos-on-apple-silicon) | Signed **T3 Code (Beta)** stable **v0.1.16** or **v0.1.17** in `/Applications` | Manual, for that exact build only |
 | [Arch-family Linux x86-64](#linux-on-x86-64) | **T3 Code Nightly** and its matching `t3` CLI | Manual or optional daily timer |
 
 Use one Codex or Claude Code model in a local project’s main chat. The connector does not support Windows, Intel Macs, other macOS builds of T3, remote clients, phones, side chats or multi-model sends.
@@ -35,12 +35,7 @@ You need Node.js 24 or newer, npm, Git, Python 3.11 or newer, internet access an
 
 ## Install
 
-Choose a permanent folder you own. The helper runs from there at login. Extract the [0.11.0 source archive](https://github.com/harpreetchima/roam-chat-context/archive/refs/tags/v0.11.0.tar.gz) and open a terminal in its root, or clone the release with Git.
-
-```bash
-git clone --branch v0.11.0 https://github.com/harpreetchima/roam-chat-context.git ~/src/roam-chat-context
-cd ~/src/roam-chat-context
-```
+Use a permanent checkout of the version you intend to run. Open a terminal in its root. The helper runs from there at login. For a published version, follow the instructions in its [release archive](https://github.com/harpreetchima/roam-chat-context/releases).
 
 Follow the section for your platform. Run the connector scripts as your regular desktop user.
 
@@ -82,19 +77,20 @@ In T3, choose **View → Use Custom Frontend…** and select the printed folder,
 
 ## Connect a graph
 
-Choose a **read-only** token in Roam under **Settings → Graph**. An append-only token cannot search notes.
+1. In T3, open **Settings → Roam Research**. If you already see **Add graph**, skip to step 2. Otherwise choose **Connect this device**. Check that the three groups of characters in the system dialog match the ones in T3, then choose **Allow**. Cancel any unexpected or mismatched request. You only need to approve the profile once.
+2. Create a dedicated **read-only** token under **Settings → Graph** in Roam. See the table below. Append-only tokens cannot search.
+3. In T3, choose **Add graph**, enter the graph name from its URL and paste the token into **API token**. T3 shows the destination immediately. Pasting alone sends no request.
+4. Check **All local projects by default**. Clear it if you want to choose specific projects after saving.
+5. Choose **Test connection**, look for **Read access verified** and choose **Save**. The helper verifies access again and stores the token in Keychain on macOS or Secret Service on Linux. A successful read cannot rule out extra write permissions.
 
-| Graph | Token to create | When searching |
+| What T3 shows | Where to create the token | Where this graph receives searches |
 | --- | --- | --- |
-| Encrypted graph, or an unencrypted graph open in Roam Desktop | **Local API Tokens → New Local Token** on this computer | Keep the graph open and unlocked. The helper sends searches to [Roam Desktop](https://github.com/Roam-Research/roam-tools) on this computer. |
-| Unencrypted hosted graph | [**API tokens → New API Token**](https://roamdocs.fyi/help/create-api-tokens) | Searches go to Roam’s cloud API. Roam can stay closed. |
+| **Cloud** | [API Tokens → New API Token](https://roamdocs.fyi/help/create-api-tokens) | Roam’s servers. Roam can stay closed. Use this for an unencrypted hosted graph. |
+| **Desktop** | Local API Tokens → New Local Token on this computer | [Roam Desktop](https://github.com/Roam-Research/roam-tools). Keep the hosted graph open and unlocked. Use this option for encrypted graphs. Desktop requests stay on this computer and never switch to Cloud. |
 
-The helper selects the API from the token. Local searches never fall back to the cloud. When you send a citation, T3 still shares the selected context with the model and saves it in the conversation.
+**For local-only searches**, exclude all Cloud graphs from the project. Each enabled graph can receive the same search. When a message runs, the selected context goes to your provider. T3 retains queued and sent citations.
 
-1. Open **Settings → Roam Research**. From the repository root, run `./roam.sh connect`. Enter the code from the desktop dialog in Settings within ten minutes and choose **Connect Roam**. Pairing a new profile replaces the previous one.
-2. In T3, choose **Add graph**, enter the graph name from its URL and paste the token into **API key**. Keep both the key and pairing code out of chat.
-3. To start with no projects enabled, clear **All local projects by default** before saving. Otherwise leave it checked.
-4. Choose **Test connection**. Look for **Read access verified**, then choose **Save**. The helper stores the key in Keychain on macOS or Secret Service on Linux. The test confirms the key can read the graph but cannot rule out edit access.
+Use **Replace key** to switch a graph between Cloud and Desktop. Its saved label and project access stay intact until a replacement succeeds. Older entries show **Test connection to identify** until a successful test or replacement. [Connection help](SETUP.md#check-a-connection-without-sending-a-message) covers encrypted graphs, approval failures and **Use a pairing code instead**.
 
 ### Change project access
 
@@ -118,12 +114,12 @@ Click a resolved reference in a reply to **Copy text**, **Copy reference** or **
 
 ## Updates, recovery and removal
 
-Run `./nightly.sh check` on either platform. On macOS this checks only the supported stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.
+Run `./nightly.sh check` on either platform. On macOS this checks only the installed stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.
 
 If the interface stops loading, choose **View → Restore Bundled Frontend**. This clears the folder selection. Follow [Mac recovery](SETUP.md#manual-checks-and-recovery-on-the-mac) or [Linux recovery](SETUP.md#when-a-nightly-changes) before selecting the folder again.
 
 - [Check a connection](SETUP.md#check-a-connection-without-sending-a-message), [change the Linux schedule](SETUP.md#control-updates) or [remove the helper and credentials](SETUP.md#data-and-removal).
-- See the [changelog](CHANGELOG.md) and [compatibility record](DESIGN.md#progress-and-decisions).
+- See the [changelog](CHANGELOG.md), [implementation results](DESIGN.md#implementation-results) and [release history](DESIGN.md#progress-and-decisions).
 - To contribute, find the component below and [verify your change](#verify-a-change). Changes to the composer, permissions or patches also need a full build.
 
 ## Technical reference
@@ -134,7 +130,7 @@ If the interface stops loading, choose **View → Restore Bundled Frontend**. Th
 | --- | --- |
 | Permissions | [RoamSettings.tsx](frontend/components/settings/RoamSettings.tsx) presents the per-graph choice. The client and [catalog.ts](helper/catalog.ts) share [access.ts](helper/access.ts). The helper checks the environment, project and catalog revision on reads. |
 | Search and context | [Composer.tsx](frontend/roam/Composer.tsx) starts suggestions. [client.ts](frontend/roam/client.ts) resolves choices and lazily creates project sessions. [roam.ts](helper/roam.ts) queries Roam. [references.ts](frontend/roam/references.ts) builds saved citations and [Inline.tsx](frontend/roam/Inline.tsx) renders them. |
-| Desktop connection | [transport.ts](frontend/roam/transport.ts) stores desktop authorization in IndexedDB and requests sessions from the [helper](helper/listener.ts) at `127.0.0.1:39548`. Both ends share [wire.ts](helper/wire.ts). |
+| Desktop connection | [transport.ts](frontend/roam/transport.ts) stores desktop authorization in IndexedDB and requests sessions from the [helper](helper/listener.ts) at `127.0.0.1:39548`. [approval.ts](helper/approval.ts) controls the system dialog. Both ends share [wire.ts](helper/wire.ts) and [token.ts](helper/token.ts). |
 | macOS | [macos.py](updates/macos.py) checks the exact desktop. [mac_cli.py](updates/mac_cli.py) manages the user LaunchAgent and builds the [Keychain bridge](helper/keychain.swift). [macos_sandbox.py](updates/macos_sandbox.py) separates downloads from offline tests. |
 | Linux | [roam.sh](roam.sh) manages the user helper and [service.sh](updates/service.sh) manages the optional systemd timer. [sandbox.sh](updates/sandbox.sh) runs Linux builds and tests with Bubblewrap and Xvfb. |
 | T3 integration | [source.py](updates/source.py) pins revisions and applies [patches](patches/) to a disposable checkout. Edit the original [frontend modules](frontend/) and shared helper files here. [build.py](updates/build.py) fingerprints inputs and checks test results. |
@@ -159,7 +155,7 @@ fi
 
 The helper tests use synthetic graphs and an in-memory keyring. Python tests cover update selection, desktop verification, recovery and simulated service management. The archive check inspects committed files and metadata. Use `--staged` for the Git index. Review the archive and author identities before sharing.
 
-For the full build, run `./install.sh --prepare-only` from the checkout root in a fresh test account. It downloads dependencies and runs [frontend checks](checks/verify.sh), [provider replays](checks/RoamContext.integration.test.ts) and a disposable desktop launch and reload. On macOS it also exercises [Settings and pairing](checks/settings.cjs) and both recovery paths. It uses synthetic data and sends no live model requests.
+For the full build, run `./install.sh --prepare-only` from the checkout root in a fresh test account. It downloads dependencies and runs [frontend checks](checks/verify.sh), [provider replays](checks/RoamContext.integration.test.ts) and a disposable desktop launch and reload. Both platforms exercise [Settings and pairing](checks/settings.cjs). macOS also tests same-version rollback and bundled recovery. It uses synthetic data and sends no live model requests.
 
 Look for **Prepared only**. The build is staged without enabling services or switching the user's frontend. For failures, `./nightly.sh status` shows the build state and log path. See [source checks](SETUP.md#source-checks) for the separate macOS Keychain test.
 

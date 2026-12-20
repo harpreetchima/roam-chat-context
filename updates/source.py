@@ -12,21 +12,28 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/pingdotgg/t3code.git"
 STABLE = "v0.1.16"
+STABLE_17 = "v0.1.17"
+MAC_TAGS = (STABLE, STABLE_17)
 NIGHTLY = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+")
-TAG = re.compile(NIGHTLY.pattern + "|" + re.escape(STABLE))
+TAG = re.compile(NIGHTLY.pattern + "|" + "|".join(map(re.escape, MAC_TAGS)))
 SHA = re.compile("[a-f0-9]{40}")
 FIRST = "v0.1.17-nightly.20261213.6145"
 BASE = "v0.1.17-nightly.20261217.6360"
 # Only reviewed inputs belong here. A newly built diff never becomes the next baseline.
 PINS = {
+    STABLE_17: (
+        "7d83e0cad934e53da313b1e4e410695d9706669d",
+        "a9c8c92341955a5f619f68a2f48c13e1118f1fb167b5fed8825ec3e77c54bcf8",
+        "6.3.1",
+    ),
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "d318b494dd44e5eb67a084baa37ebc887221fe3eeb2f77a451f1d7d1dbe6dd9f",
+        "12b05e95174bc154293d5b9846de157fcf3397f76b64a5971f7e5f9d2636af82",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "7a1a0472e1db6fe7592741cbecfd14d2a904eda50d3a03d591354c82be704dc9",
+        "61c23509e630d262e8a01b911a2ea37c07b0f647c0b370a93cf3f0ad6eaea802",
         "6.3.1",
     ),
 }
@@ -176,7 +183,7 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=43):
+def paths(recipe, count=44):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
     if len(files) != count or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
@@ -278,9 +285,10 @@ OVERLAY = {
 }
 OVERLAY[WEB + "roam/wire.ts"] = ROOT / "helper/wire.ts"
 OVERLAY[WEB + "roam/access.ts"] = ROOT / "helper/access.ts"
+OVERLAY[WEB + "roam/token.ts"] = ROOT / "helper/token.ts"
 
 
-def overlay(work):
+def overlay(work, tag=None):
     # Check every destination before creating anything. Never replace an upstream file.
     for name, src in OVERLAY.items():
         dest = work / name
@@ -292,7 +300,18 @@ def overlay(work):
         dest = work / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("xb") as out:
-            out.write(src.read_bytes())
+            data = src.read_bytes()
+            if name == WEB + "roam/references.test.ts" and tag == STABLE_17:
+                old = b'from "../composer-editor-mentions"'
+                if (
+                    data.count(old) != 1
+                    or (work / (WEB + "composer-editor-mentions.ts")).exists()
+                ):
+                    raise Review("Review composer mentions import")
+                data = data.replace(
+                    old, b'from "@t3tools/client-runtime/composer-editor/mentions"'
+                )
+            out.write(data)
     git(work, "add", "--", *OVERLAY)
 
 
@@ -363,7 +382,7 @@ def apply(work, tag, baseline=None):
                 "Source conflicts: "
                 + ", ".join(sorted(unmerged & allowed) or ["inspect patch"])
             ) from error
-    overlay(work)
+    overlay(work, tag)
     validate(work, base)
     return allowed.union(OVERLAY)
 
