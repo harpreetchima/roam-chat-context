@@ -78,7 +78,7 @@ index 16cc8e62c199ce0318b9c797235cefd684ee4cc9..77d9ad70818cf2ff4f8aa26df161be3e
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c5082b679df50d59f840922c724b4d8c57e35587..15d94490ee64ead8f547d8880cd2a0627a91b335 100644
+index c5082b679df50d59f840922c724b4d8c57e35587..9bd0e9be15f9561d43f68030378b1ef25db660af 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
 @@ -18,6 +18,13 @@ import * as Stream from "effect/Stream";
@@ -95,7 +95,7 @@ index c5082b679df50d59f840922c724b4d8c57e35587..15d94490ee64ead8f547d8880cd2a062
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -486,6 +493,279 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -486,6 +493,328 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
@@ -160,6 +160,17 @@ index c5082b679df50d59f840922c724b4d8c57e35587..15d94490ee64ead8f547d8880cd2a062
 +          title: "Venue notes",
 +          text: graph === "Demo" ? "Confirm the venue by Friday." : "Confirm the venue by Monday.",
 +        },
++        ...(fragment && graph === "Demo"
++          ? [
++              {
++                graph,
++                kind,
++                uid: "TEST-0002",
++                title: "Venue notes",
++                text: "Confirm the catering order.",
++              },
++            ]
++          : []),
 +      ],
 +    };
 +  });
@@ -169,12 +180,50 @@ index c5082b679df50d59f840922c724b4d8c57e35587..15d94490ee64ead8f547d8880cd2a062
 +    await insertText("When? ");
 +    expect(page.getByRole("button", { name: "Roam", exact: true }).query()).toBeNull();
 +    expect(readGraph).not.toHaveBeenCalled();
-+    await insertText("((confirm the");
++    const expectPassThrough = () => {
++      const event = new KeyboardEvent("keydown", {
++        key: "n",
++        ctrlKey: true,
++        bubbles: true,
++        cancelable: true,
++      });
++      expect(editor.element().dispatchEvent(event)).toBe(true);
++    };
++    expectPassThrough();
++    await insertText("((c");
++    await expect
++      .element(page.getByText("Type at least two characters to search Roam.").first())
++      .toBeVisible();
++    expectPassThrough();
++    await insertText("onfirm the");
++    expectPassThrough();
++    await expect.element(page.getByText("Confirm the venue by Monday.")).toBeVisible();
++    const navigate = async (key: string, expected: string) => {
++      const before = editor.element().textContent;
++      await userEvent.keyboard(`{Control>}${key}{/Control}`);
++      await vi.waitFor(() => {
++        const active = document.querySelector("[data-composer-item-id][data-active]");
++        expect(active?.textContent).toContain(expected);
++      });
++      await expect.element(editor).toHaveFocus();
++      expect(editor.element().textContent).toBe(before);
++    };
++    await navigate("p", "catering");
++    await navigate("n", "Friday");
++    await navigate("j", "Monday");
++    await navigate("k", "Friday");
++    await userEvent.keyboard("{Escape}");
++    await vi.waitFor(() => expect(document.querySelector("[data-composer-item-id]")).toBeNull());
++    expectPassThrough();
++    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
++    await insertText("When? ((confirm the");
 +    await expect.element(page.getByText("Confirm the venue by Monday.")).toBeVisible();
 +    await userEvent.keyboard("{ArrowDown}{Enter}");
 +    await vi.waitFor(() => expect(editor.element().textContent).toContain("Monday"));
 +    await insertText("[[Pag");
 +    await expect.element(page.getByText("Page A", { exact: true }).first()).toBeVisible();
++    await navigate("j", "Other");
++    await navigate("k", "Demo");
 +    await userEvent.keyboard("{Tab}");
 +    await vi.waitFor(() =>
 +      expect(editor.element().textContent?.replace(/\s+/g, " ")).toContain("Page A"),
@@ -376,20 +425,25 @@ index c5082b679df50d59f840922c724b4d8c57e35587..15d94490ee64ead8f547d8880cd2a062
    const thread = threadWithHistory("rejected-send", 1);
    using _environment = installFakeEnvironment([thread], {
 diff --git c/apps/web/src/components/chat/ChatComposer.tsx w/apps/web/src/components/chat/ChatComposer.tsx
-index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586096f2895 100644
+index df31a9a1d0a109d8aae0575d92ce902fed753e2a..8c7a01dfa264c46c5dc6c86be6f72c66f0dbb077 100644
 --- c/apps/web/src/components/chat/ChatComposer.tsx
 +++ w/apps/web/src/components/chat/ChatComposer.tsx
-@@ -16,6 +16,9 @@ import {
+@@ -16,6 +16,14 @@ import {
    resolveRuntimeModeOptions,
    runtimeModeDenial,
  } from "./runtimeModeConfig";
-+import { RoamChoices, useRoamScope, useRoamSuggestions } from "../../roam/Composer";
++import {
++  RoamChoices,
++  roamNavigationKey,
++  useRoamScope,
++  useRoamSuggestions,
++} from "../../roam/Composer";
 +import { RoamDraft, rememberSelection } from "../../roam/draft";
 +import { triggerAt } from "../../roam/references";
  import { isLocalEnvironmentDisabled } from "../../localEnvironment";
  import { usePrimaryEnvironmentId } from "../../state/environments";
  import { useRightPanelStore } from "~/rightPanelStore";
-@@ -110,7 +113,7 @@ import {
+@@ -110,7 +118,7 @@ import {
    composerRequiresModifier,
    composerSubmissionIntentForKey,
    composerStateAtPromptEnd,
@@ -398,7 +452,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
    expandCollapsedComposerCursor,
    formatAssistantCitationForComposer,
    isPathSuggestionCurrent,
-@@ -811,6 +814,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -811,6 +819,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      supportsQuestionAttachments,
    });
    const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -406,7 +460,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
    const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
    const {
      heldRequestIds,
-@@ -837,6 +841,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -837,6 +846,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
    const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
    const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
@@ -417,7 +471,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
    const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
    const isEditingQueuedMessage = editingQueuedAttachments !== null;
    const applyThreadModelPick = useApplyThreadModelPick();
-@@ -1462,12 +1470,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1462,12 +1475,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      composerPreviewAnnotations.length === 0 &&
      composerReviewComments.length === 0;
    const linkedEnvironments = useLinkedEnvironments(environmentId);
@@ -434,7 +488,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
      environmentId,
      linkedEnvironments,
      gitCwd,
-@@ -1493,15 +1499,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1493,15 +1504,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
    });
  
@@ -462,7 +516,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
    });
    const activeComposerMenuItem =
      composerMenuItems.find((item) => item.id === activeComposerMenuItemId) ?? null;
-@@ -2552,6 +2568,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2552,6 +2573,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      });
      const { snapshot, trigger } = resolveActiveComposerTrigger();
      if (!trigger) return;
@@ -492,7 +546,21 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
      if (item.type === "path") {
        if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
        const replacement = `${serializeComposerFileLink(item.path)} `;
-@@ -4874,6 +4913,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3139,6 +3183,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       cancelHeldSend();
+       return true;
+     }
++    if (roamMenu && composerSuggestionListVisible) {
++      const direction = roamNavigationKey(event);
++      if (direction) {
++        nudgeComposerMenuHighlight(direction);
++        return true;
++      }
++    }
+     return composerCommandKeyHandler({
+       keybindings,
+       getShortcutContext,
+@@ -4874,6 +4925,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                    isLoading={isComposerMenuLoading}
                    triggerKind={composerTriggerKind}
                    emptyStateText={composerMenuEmptyState}
@@ -500,7 +568,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
                    activeItemId={activeComposerMenuItem?.id ?? null}
                    onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                    onSelect={onSelectComposerItemStable}
-@@ -4906,102 +4946,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4906,102 +4958,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      onPreviewFileIdChange={setPreviewFileId}
                    />
                  ) : null}
@@ -700,7 +768,7 @@ index df31a9a1d0a109d8aae0575d92ce902fed753e2a..3c8dcdb10d6fc72de3a69951e1a60586
                  {showMobilePendingAnswerActions ? (
                    <div
                      data-chat-composer-mobile-pending-actions="true"
-@@ -5146,6 +5188,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5146,6 +5200,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    return (
      <>
        {composerForm}

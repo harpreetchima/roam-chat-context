@@ -28,6 +28,29 @@ export function useRoamScope(environment: string, project: string | null) {
   return { scope, session };
 }
 
+export function roamNavigationKey(event: KeyboardEvent) {
+  if (
+    !event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.isComposing ||
+    event.keyCode === 229
+  ) {
+    return null;
+  }
+  switch (event.key.toLowerCase()) {
+    case "n":
+    case "j":
+      return "ArrowDown";
+    case "p":
+    case "k":
+      return "ArrowUp";
+    default:
+      return null;
+  }
+}
+
 const itemId = (hit: RoamHit) => "roam:" + hit.kind + ":" + hit.graph + ":" + hit.uid;
 type SearchResult = {
   first?: string | undefined;
