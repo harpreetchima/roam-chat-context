@@ -299,7 +299,7 @@ test("vault paths stay local and fresh policies apply to both headers and select
   put("Plans/.gitignore", "!*.md\nprivate.md\n");
   put(
     ".obsidian/app.json",
-    JSON.stringify({ userIgnoreFilters: ["Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"] }),
+    JSON.stringify({ userIgnoreFilters: ["", null, 42, "Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"] }),
   );
   for (const path of [
     "Plans/private.md",
@@ -347,6 +347,10 @@ test("vault paths stay local and fresh policies apply to both headers and select
       signal(),
     );
   assert.deepEqual((await read(uid)).hits, [{ ...hit, text }]);
+  put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: "invalid" }));
+  await assert.rejects(search("CAFÉ"), /invalid-input/);
+  await assert.rejects(read(uid), /invalid-input/);
+  put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: ["", null, 42, "Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"] }));
   for (const path of [
     "Plans/private.md",
     "Plans/tmp.md",
@@ -448,6 +452,26 @@ test("an exact title outranks more than a batch of partial matches", async (t) =
   );
   assert.equal(hits.length, 8);
   assert.equal(hits[0].path, path);
+});
+
+test("search cutoff returns completed batches and skips unfinished work", async (t) => {
+  const { dir, change } = fixture(t);
+  const root = join(dir, "Studio");
+  mkdirSync(join(root, "Nested"), { recursive: true });
+  for (let i = 0; i < 40; i++) writeFileSync(join(root, "Nested", `Project ${i}.md`), "");
+  const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+  const counts = { entries: 0, headers: 0, bodies: 0 };
+  const result = await markdown(folder, { action: "search", kind: "page", fragment: "project" },
+    signal(), counts, () => counts.headers >= 32 ? 9000 : 0);
+  assert.equal(result.hits.length, 8);
+  assert.equal(result.incomplete, true);
+  assert.equal(counts.headers, 32);
+  assert.equal(counts.bodies, 0);
+  const early = { entries: 0, headers: 0, bodies: 0 };
+  const empty = await markdown(folder, { action: "search", kind: "page", fragment: "project" },
+    signal(), early, () => early.entries >= 2 ? 9000 : 0);
+  assert.deepEqual(empty, { hits: [], incomplete: true });
+  assert.equal(early.headers, 0);
 });
 
 test("unreadable siblings and blocked subtrees are isolated, root policy and selected reads fail closed", async (t) => {

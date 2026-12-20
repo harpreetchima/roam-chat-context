@@ -76,7 +76,7 @@ async function obsidian(root: string) {
   const list = config ? (JSON.parse(config).userIgnoreFilters ?? []) : [];
   requireInput(Array.isArray(list));
   return list.flatMap<string | RegExp>((value) => {
-    requireInput(typeof value === "string" && value.length > 0);
+    if (typeof value !== "string" || !value) return [];
     const s = value.normalize();
     if (s.length <= 2 || !s.startsWith("/") || !s.endsWith("/")) return s;
     try {
@@ -131,7 +131,9 @@ export async function markdown(
   body: Record<string, unknown>,
   signal: AbortSignal,
   counts?: Counts,
+  now: () => number = () => performance.now(),
 ) {
+  const deadline = body.action === "search" ? now() + 9000 : Infinity;
   const { root, id, name } = folder;
   const wanted = new Set<string>();
   const paths = new Set<string>();
@@ -235,7 +237,16 @@ export async function markdown(
       } else if (hits.length < 8) hits.push(hit);
     }
   }
-  const done = () => (query ? exact === 8 : !wanted.size);
+  let timedOut = false;
+  const expired = () => {
+    if (query && now() >= deadline) {
+      incomplete = true;
+      timedOut = true;
+      return true;
+    }
+    return false;
+  };
+  const done = () => (query ? exact === 8 || timedOut : !wanted.size);
   async function walk(dir: string) {
     const full = join(root, dir);
     let policyText, entries;
@@ -256,6 +267,7 @@ export async function markdown(
       });
     for await (const entry of entries) {
       signal.throwIfAborted();
+      if (expired()) break;
       if (counts) counts.entries++;
       if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
       const path = join(dir, entry.name);
@@ -264,7 +276,7 @@ export async function markdown(
       else if (entry.isFile() && /\.md$/i.test(path)) {
         if (query) {
           batch.push(path);
-          if (batch.length === 32) await flush();
+          if (batch.length === 32 && !expired()) await flush();
         } else if (paths.has(digest(path))) {
           const hit = (await inspect(path))!;
           wanted.delete(hit.uid);
@@ -276,7 +288,7 @@ export async function markdown(
     if (policyText) rules.shift();
   }
   await walk("");
-  if (batch.length) await flush();
+  if (batch.length && !expired()) await flush();
   signal.throwIfAborted();
   if (wanted.size) throw new Failure(404, "missing");
   return query && incomplete ? { hits, incomplete: true } : { hits };
