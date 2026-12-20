@@ -1,0 +1,11 @@
+{
+  "hits": [
+    {
+      "kind": "block",
+      "graph": "FixtureGraph",
+      "uid": "BLOCK-001",
+      "title": "Venue notes",
+      "text": "Confirm the venue by Friday."
+    }
+  ]
+}
