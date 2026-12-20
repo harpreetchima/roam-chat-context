@@ -23,12 +23,12 @@ BASE = "v0.1.17-nightly.20261217.6360"
 PINS = {
     STABLE_17: (
         "7d83e0cad934e53da313b1e4e410695d9706669d",
-        "a9c8c92341955a5f619f68a2f48c13e1118f1fb167b5fed8825ec3e77c54bcf8",
+        "fc7cbc7d2a04f962cdead3c5ab6d70e3ab3a878074222d037630a3baf0f97ec9",
         "6.3.1",
     ),
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "12b05e95174bc154293d5b9846de157fcf3397f76b64a5971f7e5f9d2636af82",
+        "d31794ed877a84e5555826182b87c0fc627064e855a9d057e26b4acd30e5a63d",
         "6.2.17",
     ),
     BASE: (

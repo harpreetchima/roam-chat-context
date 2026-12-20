@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { T, useGT } from "gt-react";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -26,6 +27,23 @@ export function useRoamScope(environment: string, project: string | null) {
     available() && project && environment === local ? scopeOf(environment, project) : "";
   const session = useSyncExternalStore(subscribe, () => sessionFor(scope));
   return { scope, session };
+}
+
+export function roamNavigationKey(event: KeyboardEvent) {
+  if (
+    !event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.isComposing ||
+    event.keyCode === 229
+  ) {
+    return null;
+  }
+  const keys = resolveEventKeys(event);
+  if (keys.has("n") || keys.has("j")) return "ArrowDown";
+  if (keys.has("p") || keys.has("k")) return "ArrowUp";
+  return null;
 }
 
 const itemId = (hit: RoamHit) => "roam:" + hit.kind + ":" + hit.graph + ":" + hit.uid;

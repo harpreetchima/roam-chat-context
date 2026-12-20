@@ -78,13 +78,14 @@ index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..884f87d9054f0174d65a45a1c0ee3b3c
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbeccdf66852 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..a18c6f88dab614c578735f1d25ec9b814f649bab 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
-@@ -9,6 +9,13 @@ import * as Stream from "effect/Stream";
+@@ -9,6 +9,14 @@ import * as Stream from "effect/Stream";
  import { expect, it, vi } from "vite-plus/test";
  import { cdp, page, userEvent } from "vite-plus/test/browser";
  
++import { isMacPlatform } from "@t3tools/shared/keybindings";
 +import { applyCatalog, scopeOf } from "~/roam/client";
 +import { read as readGraph, manage as manageGraph } from "~/roam/transport";
 +vi.mock(import("~/roam/transport"), async (original) => ({
@@ -95,7 +96,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -438,6 +445,279 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -438,6 +446,356 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
@@ -137,31 +138,46 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
 +  applyCatalog(catalog);
 +  let offline = true;
 +  const lookups: string[] = [];
++  const emptySearch = Promise.withResolvers<void>();
 +  vi.mocked(readGraph).mockImplementation(async (_, request) => {
 +    const { id, action, kind, fragment, refs } = JSON.parse(JSON.stringify(request));
 +    const graph = id.slice(7);
++    const hits = [
++      { graph, kind: "page", uid: "DEMO-PG01", title: "Page A", text: "" },
++      {
++        graph,
++        kind: "block",
++        uid: "TEST-0001",
++        title: "Venue notes",
++        text: graph === "Demo" ? "Confirm the venue by Friday." : "Confirm the venue by Monday.",
++      },
++    ];
++    if (graph === "Demo") {
++      hits.push({
++        graph,
++        kind: "block",
++        uid: "TEST-0002",
++        title: "Venue notes",
++        text: "Confirm the catering order.",
++      });
++    }
 +    if (action === "resolve") {
 +      if (offline) throw new Error("offline");
 +      lookups.push(graph);
-+    }
-+    if (kind === "page" || refs?.[0]?.kind === "page") {
-+      if (fragment) expect(fragment).toBe("Pag");
 +      return {
-+        hits: [{ graph, kind: "page", uid: "DEMO-PG01", title: "Page A", text: "" }],
++        hits: hits.filter((hit) =>
++          refs.some(
++            (ref: { kind: string; uid: string }) => ref.kind === hit.kind && ref.uid === hit.uid,
++          ),
++        ),
 +      };
 +    }
-+    if (fragment) expect(fragment).toBe("confirm the");
-+    return {
-+      hits: [
-+        {
-+          graph,
-+          kind: kind ?? "block",
-+          uid: "TEST-0001",
-+          title: "Venue notes",
-+          text: graph === "Demo" ? "Confirm the venue by Friday." : "Confirm the venue by Monday.",
-+        },
-+      ],
-+    };
++    if (fragment === "zz") {
++      await emptySearch.promise;
++      return { hits: [] };
++    }
++    expect(fragment).toBe(kind === "page" ? "Pag" : "confirm the");
++    return { hits: hits.filter((hit) => hit.kind === kind) };
 +  });
 +  try {
 +    const editor = page.getByTestId("composer-editor");
@@ -169,12 +185,74 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
 +    await insertText("When? ");
 +    expect(page.getByRole("button", { name: "Roam", exact: true }).query()).toBeNull();
 +    expect(readGraph).not.toHaveBeenCalled();
-+    await insertText("((confirm the");
++    const mac = isMacPlatform(navigator.platform);
++    const controlKey = (key: string, code: string, options: KeyboardEventInit = {}) =>
++      editor.element().dispatchEvent(
++        new KeyboardEvent("keydown", {
++          key,
++          code,
++          ctrlKey: true,
++          bubbles: true,
++          cancelable: true,
++          ...options,
++        }),
++      );
++    const expectPassThrough = (options?: KeyboardEventInit) => {
++      if (mac) expect(controlKey("n", "KeyN", options)).toBe(true);
++    };
++    expectPassThrough();
++    await insertText("((z");
++    await expect
++      .element(page.getByText("Type at least two characters to search Roam.").first())
++      .toBeVisible();
++    expectPassThrough();
++    await insertText("z");
++    await vi.waitFor(() => expect(readGraph).toHaveBeenCalledTimes(2));
++    expectPassThrough();
++    emptySearch.resolve();
++    await expect.element(page.getByText("No Roam results.").first()).toBeVisible();
++    expectPassThrough();
++    await userEvent.keyboard("{Backspace}{Backspace}");
++    await insertText("confirm the");
++    await expect.element(page.getByText("Confirm the venue by Monday.")).toBeVisible();
++    const navigate = async (key: string, expected: string, code?: string) => {
++      const before = editor.element().textContent;
++      if (code) expect(controlKey(key, code)).toBe(false);
++      else await userEvent.keyboard(`{Control>}${key}{/Control}`);
++      await vi.waitFor(() => {
++        const active = document.querySelector("[data-composer-item-id][data-active]");
++        expect(active?.textContent).toContain(expected);
++      });
++      await expect.element(editor).toHaveFocus();
++      expect(editor.element().textContent).toBe(before);
++    };
++    if (mac) {
++      expectPassThrough({ isComposing: true });
++      expectPassThrough({ keyCode: 229 });
++      expectPassThrough({ shiftKey: true });
++      expectPassThrough({ altKey: true });
++      expectPassThrough({ metaKey: true });
++      await navigate("p", "catering");
++      await navigate("n", "Friday");
++      await navigate("j", "Monday");
++      await navigate("k", "Friday");
++      await navigate("з", "catering", "KeyP");
++      await navigate("т", "Friday", "KeyN");
++      await navigate("о", "Monday", "KeyJ");
++      await navigate("л", "Friday", "KeyK");
++    }
++    await userEvent.keyboard("{Escape}");
++    await vi.waitFor(() => expect(document.querySelector("[data-composer-item-id]")).toBeNull());
++    expectPassThrough();
++    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
++    await insertText("When? ((confirm the");
 +    await expect.element(page.getByText("Confirm the venue by Monday.")).toBeVisible();
 +    await userEvent.keyboard("{ArrowDown}{Enter}");
 +    await vi.waitFor(() => expect(editor.element().textContent).toContain("Monday"));
 +    await insertText("[[Pag");
 +    await expect.element(page.getByText("Page A", { exact: true }).first()).toBeVisible();
++    if (mac) await navigate("j", "Other");
++    else await userEvent.keyboard("{ArrowDown}");
 +    await userEvent.keyboard("{Tab}");
 +    await vi.waitFor(() =>
 +      expect(editor.element().textContent?.replace(/\s+/g, " ")).toContain("Page A"),
@@ -198,12 +276,12 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
 +              kind: "roam-block",
 +              payload: { graph: "Other", text: "Confirm the venue by Monday." },
 +            },
-+            { kind: "roam-page", payload: { graph: "Demo", title: "Page A", text: "" } },
++            { kind: "roam-page", payload: { graph: "Other", title: "Page A", text: "" } },
 +          ],
 +        },
 +      }),
 +    );
-+    expect(lookups).toEqual(["Other", "Demo"]);
++    expect(lookups).toEqual(["Other"]);
 +  } finally {
 +    applyCatalog({ graphs: [], revision: 2, cleanup: 0 });
 +    vi.mocked(readGraph).mockReset();
@@ -376,20 +454,25 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..e19b8966bc3aa6a9392d1e8f00addbec
    const thread = threadWithHistory("rejected-send", 1);
    using _environment = installFakeEnvironment([thread], {
 diff --git c/apps/web/src/components/chat/ChatComposer.tsx w/apps/web/src/components/chat/ChatComposer.tsx
-index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc4ad5dd31 100644
+index a5bd88ad88695f2197a1095ab510aae09679edd8..a3595adfb713f45d1ccf4a1eab029c26cc0e9e24 100644
 --- c/apps/web/src/components/chat/ChatComposer.tsx
 +++ w/apps/web/src/components/chat/ChatComposer.tsx
-@@ -14,6 +14,9 @@ import {
+@@ -14,6 +14,14 @@ import {
    resolveRuntimeModeOptions,
    runtimeModeDenial,
  } from "./runtimeModeConfig";
-+import { RoamChoices, useRoamScope, useRoamSuggestions } from "../../roam/Composer";
++import {
++  RoamChoices,
++  roamNavigationKey,
++  useRoamScope,
++  useRoamSuggestions,
++} from "../../roam/Composer";
 +import { RoamDraft, rememberSelection } from "../../roam/draft";
 +import { triggerAt } from "../../roam/references";
  import { isLocalEnvironmentDisabled } from "../../localEnvironment";
  import { usePrimaryEnvironmentId } from "../../state/environments";
  import { useRightPanelStore } from "~/rightPanelStore";
-@@ -102,7 +105,7 @@ import {
+@@ -102,7 +110,7 @@ import {
    composerRequiresModifier,
    composerSubmissionIntentForKey,
    composerStateAtPromptEnd,
@@ -398,7 +481,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
    expandCollapsedComposerCursor,
    formatAssistantCitationForComposer,
    isPathSuggestionCurrent,
-@@ -789,6 +792,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -789,6 +797,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      supportsQuestionAttachments,
    });
    const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -406,7 +489,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
    const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
    const {
      heldRequestIds,
-@@ -815,6 +819,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -815,6 +824,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
    const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
    const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
@@ -417,7 +500,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
    const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
    const isEditingQueuedMessage = editingQueuedAttachments !== null;
    const applyThreadModelPick = useApplyThreadModelPick();
-@@ -1436,12 +1444,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1436,12 +1449,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      composerPreviewAnnotations.length === 0 &&
      composerReviewComments.length === 0;
    const linkedEnvironments = useLinkedEnvironments(environmentId);
@@ -434,7 +517,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
      environmentId,
      linkedEnvironments,
      gitCwd,
-@@ -1463,15 +1469,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1463,15 +1474,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
    });
  
@@ -462,7 +545,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
    });
    const activeComposerMenuItem =
      composerMenuItems.find((item) => item.id === activeComposerMenuItemId) ?? null;
-@@ -2463,6 +2479,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2463,6 +2484,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      });
      const { snapshot, trigger } = resolveActiveComposerTrigger();
      if (!trigger) return;
@@ -492,7 +575,21 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
      if (item.type === "path") {
        if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
        const replacement = `${serializeComposerFileLink(item.path)} `;
-@@ -4720,6 +4759,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3023,6 +3067,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       cancelHeldSend();
+       return true;
+     }
++    if (roamMenu && composerSuggestionListVisible && isMacPlatform(navigator.platform)) {
++      const direction = roamNavigationKey(event);
++      if (direction) {
++        nudgeComposerMenuHighlight(direction);
++        return true;
++      }
++    }
+     return composerCommandKeyHandler({
+       keybindings,
+       getShortcutContext,
+@@ -4720,6 +4771,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                    isLoading={isComposerMenuLoading}
                    triggerKind={composerTriggerKind}
                    emptyStateText={composerMenuEmptyState}
@@ -500,7 +597,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
                    activeItemId={activeComposerMenuItem?.id ?? null}
                    onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                    onSelect={onSelectComposerItemStable}
-@@ -4767,102 +4807,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4767,102 +4819,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                  {/* The draft keeps its place and height under the level row; only its text hides.
                      Opacity, not visibility: a hidden editor hands a thread switch's focus to Attach. */}
                  <div className={cn(dictationCoversDraft && "opacity-0")}>
@@ -700,7 +797,7 @@ index a5bd88ad88695f2197a1095ab510aae09679edd8..c34c431ede28bd9eb15fa0a2c03477dc
                  </div>
                  {showMobilePendingAnswerActions ? (
                    <div
-@@ -5007,6 +5049,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5007,6 +5061,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    return (
      <>
        {composerForm}
