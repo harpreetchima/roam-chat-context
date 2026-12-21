@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { splitPromptIntoComposerSegments } from "../composer-editor-mentions";
 import { fits, prepare, applyCatalog, currentChoice, search, sessionFor } from "./client";
+import { vaultNote } from "./vaultTestFixtures";
 import * as transport from "./transport";
 import { linkFor, readSnapshot, references, snapshot, triggerAt, type RoamHit } from "./references";
 
@@ -197,16 +198,12 @@ it("does not rebind an old chip when another connection uses the same graph name
   expect(read).not.toHaveBeenCalled();
 });
 
-const folder = { name: "Studio", id: "12345678-1111-4000-8888-123456789abc", scopes: [scope] };
-const note: RoamHit = {
-  graph: folder.name,
-  graphId: folder.id,
-  kind: "vault",
-  uid: "rv1_" + folder.id + "_" + "a".repeat(43) + "_" + "b".repeat(43),
+const note = {
+  ...vaultNote("# Plan\n[[Hidden]]"),
   path: "Planning/001.md",
   title: "Project [[outline]] ((TEST-0001))",
-  text: "# Plan\n[[Hidden]]",
 };
+const folder = { name: note.graph, id: note.graphId, scopes: [scope] };
 const cloud = {
   id: "cloud",
   name: "Demo",
@@ -263,6 +260,9 @@ it("never resolves vault labels, failures or embedded links in a graph", async (
   await expect(prepare(scope, chip, "codex", true)).rejects.toThrow();
   expect(read).toHaveBeenCalledTimes(2);
   expect(() => references(chip.replace("rv1_", "bad_"))).toThrow();
+  const pathOnly = note.uid.slice(0, -44);
+  expect(() => references(chip.replace(note.uid, pathOnly))).toThrow();
+  expect(() => linkFor({ ...note, uid: pathOnly })).toThrow();
 });
 
 it("limits page suggestions to local sources but resolves bare titles across enabled graphs", async () => {
@@ -290,6 +290,11 @@ it("limits page suggestions to local sources but resolves bare titles across ena
     "Legacy",
   ]);
   expect(read).toHaveBeenCalledTimes(3);
+  expect(read.mock.calls.map(([, body]) => body)).toMatchObject([
+    { id: folder.id, onlineOnly: false },
+    { id: "cloud", onlineOnly: true },
+    { id: "unknown", onlineOnly: true },
+  ]);
   vi.mocked(read).mockClear();
   await search(session, "page", "proj2", signal);
   expect(read).toHaveBeenCalledTimes(1);

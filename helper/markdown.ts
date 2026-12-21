@@ -31,7 +31,7 @@ async function policy(path: string) {
   try {
     if (!(await lstat(path)).isFile()) throw new Error("Invalid policy");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "";
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw err;
   }
   const file = await open(path, flags);
@@ -76,7 +76,7 @@ async function obsidian(root: string) {
     throw err;
   }
   const config = await policy(join(dir, "app.json"));
-  const list = config ? (JSON.parse(config).userIgnoreFilters ?? []) : [];
+  const list = JSON.parse(config ?? "{}").userIgnoreFilters ?? [];
   requireInput(Array.isArray(list));
   return list.flatMap<string | RegExp>((value) => {
     if (typeof value !== "string" || !value) return [];
@@ -251,7 +251,6 @@ export async function markdown(
       } else if (lower(hit.title) === query) {
         hits.splice(exact++ + Number(exactPath), 0, hit);
         if (hits.length > 8) hits.pop();
-        if (exact === 8 && !query.includes("/")) break;
       } else if (hits.length < 8) hits.push(hit);
     }
   }
@@ -264,7 +263,7 @@ export async function markdown(
     }
     return false;
   };
-  const done = () => (query ? (exact >= 8 && !query.includes("/")) || timedOut : !wanted.size);
+  const done = () => (query ? timedOut : !wanted.size);
   async function walk(dir: string) {
     const full = join(root, dir);
     let policyText, entries;

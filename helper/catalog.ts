@@ -112,6 +112,16 @@ export function parseToken(value: unknown) {
   return normalizeToken(value);
 }
 
+async function readGraph(graph: Graph, body: Body, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (body.action !== "search") return graph.resolve(resolutionBatch(body).map(reference), signal);
+  const { kind } = body;
+  requireInput(kind === "block" || kind === "page");
+  return (await graph.search(kind, searchFragment(body.fragment), signal))
+    .slice(0, 8)
+    .map((hit) => ({ ...hit, text: hit.text.slice(0, 200) }));
+}
+
 export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   const file = join(dir, "graphs.json");
   let db: Manifest;
@@ -166,6 +176,7 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   // Learn legacy kinds on a successful saved-key test, without touching disk or
   // opening the keyring simply to render Settings. Slots change on replacement.
   const identified = new Map<string, Connection>();
+  const connectionOf = (e: Entry) => e.connection ?? identified.get(e.slot);
   function list() {
     return {
       revision: db.revision,
@@ -175,7 +186,7 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
         ...metadata(e),
         scopes: e.scopes,
         checked: e.checked,
-        connection: e.connection ?? identified.get(e.slot),
+        connection: connectionOf(e),
         ...(e.allProjects ? { allProjects: e.allProjects } : {}),
       })),
     };
@@ -203,9 +214,6 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
         pending: db.pending.filter((e) => e.slot !== ref.slot || e.name !== ref.name),
       });
     }
-  }
-  async function load(entry: Credential) {
-    return create(entry.name, await vault.get(entry));
   }
   // Never infer project authorization from a keyring entry or the order of the graph list.
   async function manage(body: Body, signal: AbortSignal) {
@@ -329,19 +337,16 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
       if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
       return result;
     }
-    const graph = await load(entry);
-    signal.throwIfAborted();
-    let hits;
-    if (body.action === "search") {
-      const { kind } = body;
-      requireInput(kind === "block" || kind === "page");
-      const fragment = searchFragment(body.fragment);
-      hits = (await graph.search(kind, fragment, signal))
-        .slice(0, 8)
-        .map((hit) => ({ ...hit, text: hit.text.slice(0, 200) }));
-    } else {
-      hits = await graph.resolve(resolutionBatch(body).map(reference), signal);
-    }
+    // Older frontends search every graph without asking about online suggestions.
+    if (
+      body.action === "search" &&
+      body.kind === "page" &&
+      body.onlineOnly !== true &&
+      connectionOf(entry) !== "desktop" &&
+      db.folders.some((folder) => allowsProject(folder, scope))
+    )
+      throw new Failure(403, "forbidden");
+    const hits = await readGraph(create(entry.name, await vault.get(entry)), body, signal);
     if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
     return { hits };
   }

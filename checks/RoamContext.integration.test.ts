@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { linkFor, references, snapshot, readSnapshot } from "../../../../web/src/roam/references.ts";
+import { vaultNote } from "../../../../web/src/roam/vaultTestFixtures.ts";
 import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testkit.ts";
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
@@ -42,18 +43,9 @@ for (const scenario of ["simple", "queued_turn", "message_steering", "vault", "q
         }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
         const command = material.commands.findLast((c) => c.type === "message.dispatch")!;
         const original = command.text;
-        const graphId = "12345678-1111-4000-8888-123456789abc";
         const fact = vault ? "# Friday [[Unresolved]]" : "violet-pelican-735";
         const selected = vault
-          ? {
-              kind: "vault" as const,
-              graph: "Studio",
-              graphId,
-              path: "Plans/001.md",
-              uid: "rv1_" + graphId + "_" + "a".repeat(43) + "_" + "b".repeat(43),
-              title: "Project outline",
-              text: fact,
-            }
+          ? vaultNote(fact)
           : {
               kind: "block" as const,
               graph: "Demo",

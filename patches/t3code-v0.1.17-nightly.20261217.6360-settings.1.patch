@@ -78,13 +78,14 @@ index 16cc8e62c199ce0318b9c797235cefd684ee4cc9..77d9ad70818cf2ff4f8aa26df161be3e
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce86520fd3343d 100644
+index c5082b679df50d59f840922c724b4d8c57e35587..d93f8d5fbf1b6e23127318299936860973825a28 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
-@@ -18,6 +18,13 @@ import * as Stream from "effect/Stream";
+@@ -18,6 +18,14 @@ import * as Stream from "effect/Stream";
  import { expect, it, vi } from "vite-plus/test";
  import { cdp, page, userEvent } from "vite-plus/test/browser";
  
++import { vaultNote } from "~/roam/vaultTestFixtures";
 +import { applyCatalog, scopeOf } from "~/roam/client";
 +import { read as readGraph, manage as manageGraph } from "~/roam/transport";
 +vi.mock(import("~/roam/transport"), async (original) => ({
@@ -95,7 +96,7 @@ index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce8652
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -486,6 +493,470 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -486,6 +494,469 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
@@ -126,18 +127,11 @@ index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce8652
 +  });
 +}
 +
++const note = vaultNote();
 +const vault = {
-+  id: "12345678-1111-4000-8888-123456789abc",
-+  name: "Studio",
++  id: note.graphId,
++  name: note.graph,
 +  scopes: [scopeOf(ENVIRONMENT_ID, PROJECT_ID)],
-+};
-+const note = {
-+  kind: "vault",
-+  graph: vault.name,
-+  path: "Plans/001.md",
-+  uid: "rv1_" + vault.id + "_" + "a".repeat(43) + "_" + "b".repeat(43),
-+  title: "Project outline",
-+  text: "",
 +};
 +
 +it.each(["page", "vault note", "missing vault note"])(
@@ -183,7 +177,7 @@ index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce8652
 +    };
 +    applyCatalog(catalog);
 +    const online: string[] = [];
-+    const sources: string[] = [];
++    const sources: object[] = [];
 +    const reads: object[] = [];
 +    let body = "## Original plan\nMeet on Friday. [[Secret]]";
 +    vi.mocked(readGraph).mockImplementation(async (_, request) => {
@@ -200,7 +194,7 @@ index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce8652
 +        if (scenario === "missing vault note") throw new Error("missing");
 +        return { hits: [id === vault.id ? { ...note, text: body } : graph] };
 +      }
-+      if (fragment === "proj") sources.push(id);
++      if (fragment === "proj") sources.push(request);
 +      if (id === "other") online.push(fragment);
 +      if (fragment !== "proj" && id !== "other") return { hits: [] };
 +      return {
@@ -242,7 +236,11 @@ index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce8652
 +        await userEvent.click(page.getByText(/Search other graphs online for/));
 +        await expect.element(page.getByText("Other", { exact: true }).first()).toBeVisible();
 +        await expect.element(local).toBeVisible();
-+        expect(sources).toEqual(["demo", vault.id, "other"]);
++        expect(sources).toMatchObject([
++          { id: "demo", onlineOnly: false },
++          { id: vault.id, onlineOnly: false },
++          { id: "other", onlineOnly: true },
++        ]);
 +      }
 +      await userEvent.click(selection === "page" ? graph : local);
 +      const prompt = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id));
@@ -254,7 +252,9 @@ index c5082b679df50d59f840922c724b4d8c57e35587..3bcff23c98bda036414392b065ce8652
 +      await userEvent.keyboard("{Enter}");
 +      const command = () => dispatchedCommands().find((c) => c.type === "message.dispatch");
 +      if (scenario === "missing vault note") {
-+        await expect.element(page.getByText(/Could not attach Roam sources/).first()).toBeVisible();
++        const error = page.getByText(/Could not attach Roam sources/).first();
++        await expect.element(error).toBeVisible();
++        expect(error.element().textContent).toMatch(/select the note again/i);
 +        expect(prompt()).toBe(draft);
 +        expect(command()).toBeUndefined();
 +        expect(reads).toEqual([
@@ -1212,7 +1212,7 @@ index 27ec2a9bc77433959009fc77fd11c6d9c291f711..e79792bb8a825fb1c3bd424a7555c63d
      if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
        return null;
 diff --git c/apps/web/src/components/chat/useComposerSend.ts w/apps/web/src/components/chat/useComposerSend.ts
-index e4ef5f8b097a475df7d12851135290ec3d194efc..b53e75799831e15e346faacbd0a9a98000f939e3 100644
+index e4ef5f8b097a475df7d12851135290ec3d194efc..6a9ce6c8c43f617b0e6ca7916d44ec999f8524f5 100644
 --- c/apps/web/src/components/chat/useComposerSend.ts
 +++ w/apps/web/src/components/chat/useComposerSend.ts
 @@ -1,3 +1,5 @@
@@ -1283,7 +1283,7 @@ index e4ef5f8b097a475df7d12851135290ec3d194efc..b53e75799831e15e346faacbd0a9a980
 +        activeThread.id,
 +        m(
 +          msg(
-+            "Could not attach Roam sources. Check graph or vault access and retry with one Codex or Claude model, or remove the references.",
++            "Could not attach Roam sources. If your editor replaced a file, select the note again. Check access and retry with one Codex or Claude model, or remove the references.",
 +          ),
 +        ),
 +      );
@@ -1355,15 +1355,16 @@ index e4ef5f8b097a475df7d12851135290ec3d194efc..b53e75799831e15e346faacbd0a9a980
        isCurrentRouteThread() &&
        composerRef.current?.validateProviderInput(outgoingMessageText) === false
 diff --git c/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx w/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
-index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..24dabd4c679a679fb30db66d96790ab89a906cd5 100644
+index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..eeb0620faba97b1d1dcdbac2ead725caff11cf15 100644
 --- c/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
 +++ w/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++import { vaultNote } from "../../roam/vaultTestFixtures";
 +import { linkFor, references, snapshot } from "../../roam/references";
  import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
  import { scopedThreadKey } from "@t3tools/client-runtime/environment";
  import {
-@@ -494,6 +495,41 @@ describe("useQueuedRunEdit", () => {
+@@ -494,6 +496,32 @@ describe("useQueuedRunEdit", () => {
      },
    );
  
@@ -1371,16 +1372,7 @@ index 643c136c2e28df5ab1c6cbad0b6431e95540bfd3..24dabd4c679a679fb30db66d96790ab8
 +    const { hook } = setup();
 +    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
 +    const messageId = MessageId.make("message-1");
-+    const graphId = "12345678-1111-4000-8888-123456789abc";
-+    const note = {
-+      graphId,
-+      graph: "Studio",
-+      path: "001.md",
-+      uid: "rv1_" + graphId + "_" + "a".repeat(43) + "_" + "b".repeat(43),
-+      kind: "vault" as const,
-+      title: "Outline",
-+      text: "First version",
-+    };
++    const note = { ...vaultNote("First version"), path: "001.md", title: "Outline" };
 +    const text = linkFor(note);
 +    const original = snapshot(text, references(text), [note]);
 +    const messages = [{ id: messageId, text, context: { version: 1, records: original.records } }];
@@ -1715,7 +1707,7 @@ index 93f9230ef17e026cef084da7728368150643cdb4..2776959e9ba8e495700ac8ce0b6ac771
  export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
  
 diff --git c/apps/web/src/i18n/translations/de.json w/apps/web/src/i18n/translations/de.json
-index 091ca4ad5db9dfb589d9d02ebe582efb20c9ec53..1528e47c38db9d89067ba9156b65357d0bcd71db 100644
+index 091ca4ad5db9dfb589d9d02ebe582efb20c9ec53..e7f97eae930a892b99f6afcc8c7b5692d7bf26f4 100644
 --- c/apps/web/src/i18n/translations/de.json
 +++ w/apps/web/src/i18n/translations/de.json
 @@ -23752,5 +23752,87 @@
@@ -1796,7 +1788,7 @@ index 091ca4ad5db9dfb589d9d02ebe582efb20c9ec53..1528e47c38db9d89067ba9156b65357d
 +  "66a6e94a5798cd40": "Weitere Graphen online durchsuchen nach",
 +  "199c286316d20c32": "Seiten und Notizen",
 +  "37874a526f5d802f": "Keine lokalen Treffer.",
-+  "aa4322173225286b": "Roam-Quellen konnten nicht angehängt werden. Prüfe den Zugriff auf Graph oder Tresor und versuche es mit einem Codex- oder Claude-Modell erneut oder entferne die Verweise.",
++  "1b9f767b9ce4b20e": "Roam-Quellen konnten nicht angehängt werden. Falls dein Editor eine Datei ersetzt hat, wähle die Notiz erneut aus. Prüfe den Zugriff und versuche es mit einem einzelnen Codex- oder Claude-Modell erneut oder entferne die Verweise.",
 +  "80fda3cb29dcf879": "Tresor bereits hinzugefügt.",
 +  "986a4b5f72dbdad5": "Wähle einen lesbaren Ordner.",
 +  "7299e21472c048ce": "Keine passenden Projekte",
@@ -1808,7 +1800,7 @@ index 091ca4ad5db9dfb589d9d02ebe582efb20c9ec53..1528e47c38db9d89067ba9156b65357d
 +  "76aeae1747f5e618": "T3 speichert zitierte Notizen beim Senden oder Einreihen. Das Modell erhält das vollständige Markdown einschließlich Frontmatter."
  }
 diff --git c/apps/web/src/i18n/translations/en.json w/apps/web/src/i18n/translations/en.json
-index 1fd34bbe895b12bdaaf3b771fed047dd95c69d01..8297f1b44dbac1a540a133f06a0651f0eebbe811 100644
+index 1fd34bbe895b12bdaaf3b771fed047dd95c69d01..8dd1921109236468f54de506d26f89e688cfbf67 100644
 --- c/apps/web/src/i18n/translations/en.json
 +++ w/apps/web/src/i18n/translations/en.json
 @@ -23377,5 +23377,87 @@
@@ -1889,7 +1881,7 @@ index 1fd34bbe895b12bdaaf3b771fed047dd95c69d01..8297f1b44dbac1a540a133f06a0651f0
 +  "66a6e94a5798cd40": "Search other graphs online for",
 +  "199c286316d20c32": "Pages and notes",
 +  "37874a526f5d802f": "No local matches.",
-+  "aa4322173225286b": "Could not attach Roam sources. Check graph or vault access and retry with one Codex or Claude model, or remove the references.",
++  "1b9f767b9ce4b20e": "Could not attach Roam sources. If your editor replaced a file, select the note again. Check access and retry with one Codex or Claude model, or remove the references.",
 +  "80fda3cb29dcf879": "Vault already added.",
 +  "986a4b5f72dbdad5": "Choose a readable folder.",
 +  "7299e21472c048ce": "No matching projects",
@@ -1901,7 +1893,7 @@ index 1fd34bbe895b12bdaaf3b771fed047dd95c69d01..8297f1b44dbac1a540a133f06a0651f0
 +  "76aeae1747f5e618": "T3 saves cited notes on send or queue. The model receives the full Markdown, including frontmatter."
  }
 diff --git c/apps/web/src/i18n/translations/es.json w/apps/web/src/i18n/translations/es.json
-index 6b9731207914d066021ad476dcb340fe421f4a4c..439377ab80d048e6115e424592db38c6266e6ed9 100644
+index 6b9731207914d066021ad476dcb340fe421f4a4c..4ba39313ec62099beeff9d9060ae34d5735f5dff 100644
 --- c/apps/web/src/i18n/translations/es.json
 +++ w/apps/web/src/i18n/translations/es.json
 @@ -23681,5 +23681,87 @@
@@ -1982,7 +1974,7 @@ index 6b9731207914d066021ad476dcb340fe421f4a4c..439377ab80d048e6115e424592db38c6
 +  "66a6e94a5798cd40": "Buscar en otros grafos en línea",
 +  "199c286316d20c32": "Páginas y notas",
 +  "37874a526f5d802f": "Sin coincidencias locales.",
-+  "aa4322173225286b": "No se pudieron adjuntar las fuentes de Roam. Comprueba el acceso al grafo o la bóveda y vuelve a intentarlo con un solo modelo de Codex o Claude, o elimina las referencias.",
++  "1b9f767b9ce4b20e": "No se pudieron adjuntar las fuentes de Roam. Si el editor reemplazó un archivo, vuelve a seleccionar la nota. Comprueba el acceso y vuelve a intentarlo con un solo modelo de Codex o Claude, o elimina las referencias.",
 +  "80fda3cb29dcf879": "Ya se añadió la bóveda.",
 +  "986a4b5f72dbdad5": "Elige una carpeta que se pueda leer.",
 +  "7299e21472c048ce": "No hay proyectos coincidentes",
@@ -1994,7 +1986,7 @@ index 6b9731207914d066021ad476dcb340fe421f4a4c..439377ab80d048e6115e424592db38c6
 +  "76aeae1747f5e618": "T3 guarda las notas citadas al enviar o poner en cola. El modelo recibe todo el Markdown, incluidos los metadatos iniciales."
  }
 diff --git c/apps/web/src/i18n/translations/fr.json w/apps/web/src/i18n/translations/fr.json
-index 999d7cb5b51519e57933f5c66c5988a42ea31e13..058b41ebf2cebe741c08ce5327ba7636123f2aa3 100644
+index 999d7cb5b51519e57933f5c66c5988a42ea31e13..364d1971e162e0018020bb189c4f7a6b25b0900a 100644
 --- c/apps/web/src/i18n/translations/fr.json
 +++ w/apps/web/src/i18n/translations/fr.json
 @@ -23789,5 +23789,87 @@
@@ -2075,7 +2067,7 @@ index 999d7cb5b51519e57933f5c66c5988a42ea31e13..058b41ebf2cebe741c08ce5327ba7636
 +  "66a6e94a5798cd40": "Rechercher en ligne dans les autres graphes",
 +  "199c286316d20c32": "Pages et notes",
 +  "37874a526f5d802f": "Aucun résultat local.",
-+  "aa4322173225286b": "Impossible de joindre les sources Roam. Vérifiez l’accès au graphe ou au coffre et réessayez avec un seul modèle Codex ou Claude, ou supprimez les références.",
++  "1b9f767b9ce4b20e": "Impossible de joindre les sources Roam. Si votre éditeur a remplacé un fichier, sélectionnez à nouveau la note. Vérifiez l’accès et réessayez avec un seul modèle Codex ou Claude, ou supprimez les références.",
 +  "80fda3cb29dcf879": "Coffre déjà ajouté.",
 +  "986a4b5f72dbdad5": "Choisissez un dossier accessible en lecture.",
 +  "7299e21472c048ce": "Aucun projet correspondant",
@@ -2087,7 +2079,7 @@ index 999d7cb5b51519e57933f5c66c5988a42ea31e13..058b41ebf2cebe741c08ce5327ba7636
 +  "76aeae1747f5e618": "T3 enregistre les notes citées à l’envoi ou à la mise en file. Le modèle reçoit tout le Markdown, y compris les métadonnées en tête."
  }
 diff --git c/apps/web/src/i18n/translations/ja.json w/apps/web/src/i18n/translations/ja.json
-index 8f7e171f89f98e7a383631131d0c9f02169fb61f..856b6c667c8f85ec108d550c991646f99bd8c001 100644
+index 8f7e171f89f98e7a383631131d0c9f02169fb61f..2f861ec4d2608cf02bb3bcbb760ec9d143df65ff 100644
 --- c/apps/web/src/i18n/translations/ja.json
 +++ w/apps/web/src/i18n/translations/ja.json
 @@ -22607,5 +22607,87 @@
@@ -2168,7 +2160,7 @@ index 8f7e171f89f98e7a383631131d0c9f02169fb61f..856b6c667c8f85ec108d550c991646f9
 +  "66a6e94a5798cd40": "他のグラフをオンラインで検索",
 +  "199c286316d20c32": "ページとノート",
 +  "37874a526f5d802f": "ローカルに一致する項目はありません。",
-+  "aa4322173225286b": "Roam のソースを添付できませんでした。グラフまたは保管庫へのアクセスを確認し、Codex または Claude のモデルを 1 つ選んで再試行するか、参照を削除してください。",
++  "1b9f767b9ce4b20e": "Roam のソースを添付できませんでした。エディターがファイルを置き換えた場合は、ノートを選び直してください。アクセス権を確認して Codex または Claude のモデルを 1 つ選んで再試行するか、参照を削除してください。",
 +  "80fda3cb29dcf879": "保管庫は追加済みです。",
 +  "986a4b5f72dbdad5": "読み取り可能なフォルダーを選択してください。",
 +  "7299e21472c048ce": "一致するプロジェクトなし",
@@ -2180,7 +2172,7 @@ index 8f7e171f89f98e7a383631131d0c9f02169fb61f..856b6c667c8f85ec108d550c991646f9
 +  "76aeae1747f5e618": "T3 は送信時またはキューへの追加時に引用したノートを保存します。モデルにはフロントマターを含む Markdown 全文が渡されます。"
  }
 diff --git c/apps/web/src/i18n/translations/ko.json w/apps/web/src/i18n/translations/ko.json
-index b9ffcc827e2edc6798b71fc4e646bfcba141c99b..ad7ef941df16a7248723c867a9e559c68fb28fe3 100644
+index b9ffcc827e2edc6798b71fc4e646bfcba141c99b..857fc4aebf2c48f5a144c0a85deaa8af4790c99b 100644
 --- c/apps/web/src/i18n/translations/ko.json
 +++ w/apps/web/src/i18n/translations/ko.json
 @@ -22426,5 +22426,87 @@
@@ -2261,7 +2253,7 @@ index b9ffcc827e2edc6798b71fc4e646bfcba141c99b..ad7ef941df16a7248723c867a9e559c6
 +  "66a6e94a5798cd40": "다른 그래프에서 온라인 검색",
 +  "199c286316d20c32": "페이지 및 노트",
 +  "37874a526f5d802f": "로컬 결과가 없습니다.",
-+  "aa4322173225286b": "Roam 출처를 첨부할 수 없습니다. 그래프 또는 보관함 접근 권한을 확인하고 Codex 또는 Claude 모델 하나로 다시 시도하거나 참조를 삭제하세요.",
++  "1b9f767b9ce4b20e": "Roam 출처를 첨부할 수 없습니다. 편집기에서 파일을 교체했다면 노트를 다시 선택하세요. 접근 권한을 확인하고 Codex 또는 Claude 모델 하나로 다시 시도하거나 참조를 삭제하세요.",
 +  "80fda3cb29dcf879": "이미 추가된 보관함입니다.",
 +  "986a4b5f72dbdad5": "읽을 수 있는 폴더를 선택하세요.",
 +  "7299e21472c048ce": "일치하는 프로젝트 없음",
@@ -2273,7 +2265,7 @@ index b9ffcc827e2edc6798b71fc4e646bfcba141c99b..ad7ef941df16a7248723c867a9e559c6
 +  "76aeae1747f5e618": "T3는 전송하거나 대기열에 추가할 때 인용한 노트를 저장합니다. 모델은 프런트매터를 포함한 전체 Markdown을 받습니다."
  }
 diff --git c/apps/web/src/i18n/translations/pl.json w/apps/web/src/i18n/translations/pl.json
-index 5fdc32c617dca6a534b6bed7282740210f4725a3..02aa609ab1a0581f3d95e426769701b743f987f5 100644
+index 5fdc32c617dca6a534b6bed7282740210f4725a3..033d272330732578aec545a4cd948eeae15faf28 100644
 --- c/apps/web/src/i18n/translations/pl.json
 +++ w/apps/web/src/i18n/translations/pl.json
 @@ -25384,5 +25384,87 @@
@@ -2354,7 +2346,7 @@ index 5fdc32c617dca6a534b6bed7282740210f4725a3..02aa609ab1a0581f3d95e426769701b7
 +  "66a6e94a5798cd40": "Szukaj online w innych grafach",
 +  "199c286316d20c32": "Strony i notatki",
 +  "37874a526f5d802f": "Brak lokalnych wyników.",
-+  "aa4322173225286b": "Nie udało się dołączyć źródeł Roam. Sprawdź dostęp do grafu lub sejfu i spróbuj ponownie z jednym modelem Codex lub Claude albo usuń odwołania.",
++  "1b9f767b9ce4b20e": "Nie udało się dołączyć źródeł Roam. Jeśli edytor zastąpił plik, wybierz notatkę ponownie. Sprawdź dostęp i spróbuj ponownie z jednym modelem Codex lub Claude albo usuń odwołania.",
 +  "80fda3cb29dcf879": "Sejf jest już dodany.",
 +  "986a4b5f72dbdad5": "Wybierz folder z dostępem do odczytu.",
 +  "7299e21472c048ce": "Brak pasujących projektów",
@@ -2366,7 +2358,7 @@ index 5fdc32c617dca6a534b6bed7282740210f4725a3..02aa609ab1a0581f3d95e426769701b7
 +  "76aeae1747f5e618": "T3 zapisuje cytowane notatki przy wysyłaniu lub dodawaniu do kolejki. Model otrzymuje pełny tekst Markdown wraz z metadanymi na początku."
  }
 diff --git c/apps/web/src/i18n/translations/pt-BR.json w/apps/web/src/i18n/translations/pt-BR.json
-index 83e4a42160859e503fecdd8db08615ac73772533..d30b83aecd178401d90a322a010a6615d9a21cca 100644
+index 83e4a42160859e503fecdd8db08615ac73772533..c8761ff0929747519385d09e258d6f6e9c370797 100644
 --- c/apps/web/src/i18n/translations/pt-BR.json
 +++ w/apps/web/src/i18n/translations/pt-BR.json
 @@ -23690,5 +23690,87 @@
@@ -2447,7 +2439,7 @@ index 83e4a42160859e503fecdd8db08615ac73772533..d30b83aecd178401d90a322a010a6615
 +  "66a6e94a5798cd40": "Pesquisar em outros grafos online por",
 +  "199c286316d20c32": "Páginas e notas",
 +  "37874a526f5d802f": "Nenhum resultado local.",
-+  "aa4322173225286b": "Não foi possível anexar as fontes do Roam. Verifique o acesso ao grafo ou cofre e tente novamente com um único modelo Codex ou Claude, ou remova as referências.",
++  "1b9f767b9ce4b20e": "Não foi possível anexar as fontes do Roam. Se o editor substituiu um arquivo, selecione a nota novamente. Verifique o acesso e tente novamente com um único modelo Codex ou Claude, ou remova as referências.",
 +  "80fda3cb29dcf879": "Cofre já adicionado.",
 +  "986a4b5f72dbdad5": "Escolha uma pasta com acesso de leitura.",
 +  "7299e21472c048ce": "Nenhum projeto correspondente",
@@ -2459,7 +2451,7 @@ index 83e4a42160859e503fecdd8db08615ac73772533..d30b83aecd178401d90a322a010a6615
 +  "76aeae1747f5e618": "O T3 salva as notas citadas ao enviar ou colocar na fila. O modelo recebe o Markdown completo, incluindo os metadados iniciais."
  }
 diff --git c/apps/web/src/i18n/translations/ru.json w/apps/web/src/i18n/translations/ru.json
-index e99bc9f7d3f9c2e21dcbe316c90f616a44b6d33a..4debdc8dfe2fd06b3509c1cd4fcd7697263e6ff1 100644
+index e99bc9f7d3f9c2e21dcbe316c90f616a44b6d33a..f88602477ade6cb35f5a954a5030cec501961107 100644
 --- c/apps/web/src/i18n/translations/ru.json
 +++ w/apps/web/src/i18n/translations/ru.json
 @@ -25224,5 +25224,87 @@
@@ -2540,7 +2532,7 @@ index e99bc9f7d3f9c2e21dcbe316c90f616a44b6d33a..4debdc8dfe2fd06b3509c1cd4fcd7697
 +  "66a6e94a5798cd40": "Искать в других графах онлайн",
 +  "199c286316d20c32": "Страницы и заметки",
 +  "37874a526f5d802f": "Локальных совпадений нет.",
-+  "aa4322173225286b": "Не удалось прикрепить источники Roam. Проверьте доступ к графу или хранилищу и повторите попытку с одной моделью Codex или Claude либо удалите ссылки.",
++  "1b9f767b9ce4b20e": "Не удалось прикрепить источники Roam. Если редактор заменил файл, выберите заметку заново. Проверьте доступ и повторите попытку с одной моделью Codex или Claude либо удалите ссылки.",
 +  "80fda3cb29dcf879": "Хранилище уже добавлено.",
 +  "986a4b5f72dbdad5": "Выберите папку с доступом для чтения.",
 +  "7299e21472c048ce": "Нет подходящих проектов",
@@ -2552,7 +2544,7 @@ index e99bc9f7d3f9c2e21dcbe316c90f616a44b6d33a..4debdc8dfe2fd06b3509c1cd4fcd7697
 +  "76aeae1747f5e618": "T3 сохраняет цитируемые заметки при отправке или добавлении в очередь. Модель получает весь текст Markdown, включая метаданные в начале."
  }
 diff --git c/apps/web/src/i18n/translations/sv.json w/apps/web/src/i18n/translations/sv.json
-index 13fac5663b787d7475b5d7b6100a0042f1492660..ebcdadba872fe25df1ecd853884622a2b9efe5b3 100644
+index 13fac5663b787d7475b5d7b6100a0042f1492660..dec66d4703b6c36c234952409ce14ef77d92c0a1 100644
 --- c/apps/web/src/i18n/translations/sv.json
 +++ w/apps/web/src/i18n/translations/sv.json
 @@ -23518,5 +23518,87 @@
@@ -2633,7 +2625,7 @@ index 13fac5663b787d7475b5d7b6100a0042f1492660..ebcdadba872fe25df1ecd853884622a2
 +  "66a6e94a5798cd40": "Sök online i andra grafer efter",
 +  "199c286316d20c32": "Sidor och anteckningar",
 +  "37874a526f5d802f": "Inga lokala träffar.",
-+  "aa4322173225286b": "Det gick inte att bifoga Roam-källor. Kontrollera åtkomst till grafen eller valvet och försök igen med en enda Codex- eller Claude-modell, eller ta bort referenserna.",
++  "1b9f767b9ce4b20e": "Det gick inte att bifoga Roam-källor. Om redigeraren har ersatt en fil väljer du anteckningen igen. Kontrollera åtkomsten och försök igen med en enda Codex- eller Claude-modell, eller ta bort referenserna.",
 +  "80fda3cb29dcf879": "Valvet har redan lagts till.",
 +  "986a4b5f72dbdad5": "Välj en läsbar mapp.",
 +  "7299e21472c048ce": "Inga matchande projekt",
@@ -2645,7 +2637,7 @@ index 13fac5663b787d7475b5d7b6100a0042f1492660..ebcdadba872fe25df1ecd853884622a2
 +  "76aeae1747f5e618": "T3 sparar citerade anteckningar när du skickar eller köar meddelandet. Modellen får hela Markdown-texten, inklusive inledande metadata."
  }
 diff --git c/apps/web/src/i18n/translations/zh.json w/apps/web/src/i18n/translations/zh.json
-index 57c66034d0f84f39d7055eee9d92a6bbd18b9145..44325e4533f90503bb13a21177b39699de0e2870 100644
+index 57c66034d0f84f39d7055eee9d92a6bbd18b9145..9851b5799ad693e27970b3a00260ce05ae5c6137 100644
 --- c/apps/web/src/i18n/translations/zh.json
 +++ w/apps/web/src/i18n/translations/zh.json
 @@ -22049,5 +22049,87 @@
@@ -2726,7 +2718,7 @@ index 57c66034d0f84f39d7055eee9d92a6bbd18b9145..44325e4533f90503bb13a21177b39699
 +  "66a6e94a5798cd40": "在线搜索其他图谱",
 +  "199c286316d20c32": "页面和笔记",
 +  "37874a526f5d802f": "没有本地匹配项。",
-+  "aa4322173225286b": "无法附加 Roam 来源。请检查图谱或笔记库的访问权限，然后使用单个 Codex 或 Claude 模型重试，或移除引用。",
++  "1b9f767b9ce4b20e": "无法附加 Roam 来源。如果编辑器替换了文件，请重新选择笔记。请检查访问权限，然后使用单个 Codex 或 Claude 模型重试，或移除引用。",
 +  "80fda3cb29dcf879": "已添加该笔记库。",
 +  "986a4b5f72dbdad5": "请选择可读取的文件夹。",
 +  "7299e21472c048ce": "没有匹配的项目",

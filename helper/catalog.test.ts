@@ -289,6 +289,67 @@ test("vaults require explicit project access and re-adding never restores old ID
   await assert.rejects(catalog.read(scope, again.revision, search, signal()), /forbidden/);
 });
 
+async function vaultGraph(t: TestContext) {
+  const { dir, vault, keys, change } = fixture(t);
+  const { id } = (await change("save", { name: "Demo", token, scope })).graphs[0];
+  const folder = (await change("folder", { root: dir })).folders[0];
+  const { revision } = await change("grant", { id: folder.id, scope, enabled: true });
+  const page = { id, action: "search", kind: "page", fragment: "Pa" };
+  return { dir, vault, keys, revision, page };
+}
+
+test("a vault grant requires explicit online consent even from an older page picker", async (t) => {
+  const { dir, vault, revision, page } = await vaultGraph(t);
+  const graph = demo("Demo");
+  const searches = t.mock.method(graph, "search");
+  const catalog = openCatalog(dir, vault, () => graph);
+  const read = (body: object) => catalog.read(scope, revision, body, signal());
+  await assert.rejects(read(page), /forbidden/);
+  for (const onlineOnly of [false, "true", 1])
+    await assert.rejects(read({ ...page, onlineOnly }), /forbidden/);
+  assert.equal(searches.mock.callCount(), 0);
+  assert.equal((await read({ ...page, onlineOnly: true })).hits[0].title, "Page A");
+  await assert.rejects(read(page), /forbidden/);
+  assert.equal(searches.mock.callCount(), 1);
+  assert.equal((await read({ ...page, kind: "block", fragment: "venue" })).hits[0].kind, "block");
+  const refs = [{ kind: "page", title: "Page A" }];
+  assert.equal((await read({ id: page.id, action: "resolve", refs })).hits[0].title, "Page A");
+});
+
+test("legacy graphs stay offline for vault suggestions until identified as Desktop", async (t) => {
+  const { dir, vault, keys, revision, page } = await vaultGraph(t);
+  const file = join(dir, "graphs.json");
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  delete saved.entries[0].connection;
+  keys.set(saved.entries[0].slot, "roam-graph-local-token-fixture");
+  writeFileSync(file, JSON.stringify(saved));
+  const catalog = openCatalog(dir, vault, () => demo("Demo"));
+  await assert.rejects(catalog.read(scope, revision, page, signal()), /forbidden/);
+  await catalog.manage({ action: "test", id: page.id, revision }, signal());
+  assert.equal((await catalog.read(scope, revision, page, signal())).hits[0].title, "Page A");
+});
+
+test("a truncated Obsidian policy blocks suggestions and previously selected notes", async (t) => {
+  const { dir, change, catalog } = fixture(t);
+  mkdirSync(join(dir, ".obsidian"));
+  writeFileSync(join(dir, ".gitignore"), "");
+  writeFileSync(join(dir, "Private.md"), "secret");
+  const { id } = (await change("folder", { root: dir })).folders[0];
+  const { revision } = await change("grant", { id, scope, enabled: true });
+  const query = { id, action: "search", kind: "page", fragment: "Private" };
+  const search = () => catalog.read(scope, revision, query, signal());
+  const { hits } = await search();
+  assert.equal(hits.length, 1);
+  const read = () => catalog.read(scope, revision, { id, action: "resolve", refs: hits }, signal());
+  const config = join(dir, ".obsidian/app.json");
+  writeFileSync(config, JSON.stringify({ userIgnoreFilters: ["Private"] }));
+  assert.deepEqual((await search()).hits, []);
+  await assert.rejects(read(), /missing/);
+  writeFileSync(config, "");
+  await assert.rejects(search(), SyntaxError);
+  await assert.rejects(read(), SyntaxError);
+});
+
 test("vault paths stay local and fresh policies apply to both headers and selected bodies", async (t) => {
   const { dir, catalog, change } = fixture(t);
   const root = join(dir, "Notes");
@@ -470,6 +531,26 @@ test("an exact title outranks more than a batch of partial matches", async (t) =
   assert.equal(hits.length, 8);
   assert.equal(hits[0].path, path);
 });
+
+for (const count of [12, 48]) {
+  test(`an exact root path outranks earlier matching titles among ${count} notes`, async (t) => {
+    const { dir, change } = fixture(t);
+    const root = join(dir, "Studio");
+    mkdirSync(root);
+    for (let i = 0; i < count; i++) writeFileSync(join(root, `outline${i}.md`), "");
+    const entries = opendirSync(root, { bufferSize: 128 });
+    const names: string[] = [];
+    for (let entry; (entry = entries.readSync());) names.push(entry.name);
+    entries.closeSync();
+    const path = names.pop()!;
+    const fragment = path.slice(0, -3);
+    for (const name of names) writeFileSync(join(root, name), `---\ntitle: ${fragment}\n---\n`);
+    const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+    const { hits } = await markdown(folder, { action: "search", kind: "page", fragment }, signal());
+    assert.equal(hits.length, 8);
+    assert.equal(hits[0].path, path);
+  });
+}
 
 test("search cutoff returns completed batches and skips unfinished work", async (t) => {
   const { dir, change } = fixture(t);

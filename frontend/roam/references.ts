@@ -49,9 +49,7 @@ export const roamKind = (kind: string) =>
   kind === "roam-block" || kind === "roam-page" || kind === "roam-vault";
 
 export function vaultId(uid: string) {
-  return /^rv1_([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})_[\w-]{43}(?:_[\w-]{43})?$/.exec(
-    uid,
-  )?.[1];
+  return /^rv1_([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})_[\w-]{43}_[\w-]{43}$/.exec(uid)?.[1];
 }
 function contextKey(hit: RoamHit) {
   if (hit.kind !== "vault") return key(hit.graph, hit.uid, hit.graphId);

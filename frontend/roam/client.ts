@@ -75,7 +75,7 @@ export function sessionFor(scope: string) {
       .filter((graph) => allowsProject(graph, scope))
       .map(({ id, name, connection }) => ({ id, name, ...(connection ? { connection } : {}) }));
     const folders = (catalog.folders ?? [])
-      .filter((f) => f.scopes.includes(scope))
+      .filter((f) => allowsProject(f, scope))
       .map(({ id, name }) => ({ id, name }));
     if (graphs.length || folders.length)
       active.set(scope, { scope, revision: catalog.revision, graphs, folders });
@@ -178,13 +178,13 @@ export async function search(
     incomplete: [...incomplete],
   });
   await Promise.all(
-    sources.map(async (graph, i) => {
+    sources.map(async (g, i) => {
       try {
-        const response = await request(s, graph, { action: "search", kind, fragment }, signal);
-        if (response.incomplete) incomplete.push(graph.name);
-        groups[i] = response.hits.filter((h) => h.kind === kind || h.kind === "vault");
+        const data = await request(s, g, { action: "search", kind, fragment, onlineOnly }, signal);
+        if (data.incomplete) incomplete.push(g.name);
+        groups[i] = data.hits.filter((h) => h.kind === kind || h.kind === "vault");
       } catch {
-        failed.push(graph.name);
+        failed.push(g.name);
       }
       check(s);
       if (!signal.aborted) progress?.(result());

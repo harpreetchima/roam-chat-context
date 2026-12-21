@@ -164,7 +164,7 @@ class Changes(unittest.TestCase):
         self.assertEqual(
             sources, files | {"helper/wire.ts", "helper/access.ts", "helper/token.ts"}
         )
-        self.assertEqual(len(sources), 12)
+        self.assertEqual(len(sources), 13)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
             s.git(work, "init", "-q")

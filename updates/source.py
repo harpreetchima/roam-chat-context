@@ -23,17 +23,17 @@ BASE = "v0.1.17-nightly.20261217.6360"
 PINS = {
     STABLE_17: (
         "7d83e0cad934e53da313b1e4e410695d9706669d",
-        "018eafa9013a20e9945a29e146e147347be9b48a2a97b483e0b66a7d6b5c661d",
+        "f325e420e18d8a531c117bbeb81a2c381766128d713d2c10971a085dd0c45ae2",
         "6.3.1",
     ),
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "630fe85b95cbb3db54f5fab9149c9c3f1c9a1d2e33e508243fa82c841aa3a99c",
+        "eee6ae5391517911827512dd425517616ca78328d46087dc8680adb4640ec3f0",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "956438d5c5663f9487fcadae27169c623fb25d95fd91bc3ad2d8e7be4cccaa24",
+        "1e22cf68f5d7acc0ace90eb9ed4754663b3c936cb8f35572746a5a9147d05cba",
         "6.3.1",
     ),
 }
@@ -183,7 +183,7 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=46):
+def paths(recipe, count=47):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
     if len(files) != count or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
@@ -279,6 +279,7 @@ OVERLAY = {
         "roam/references.test.ts",
         "roam/references.ts",
         "roam/transport.ts",
+        "roam/vaultTestFixtures.ts",
         "components/settings/RoamSettings.tsx",
         "routes/_chat.settings.roam.tsx",
     )
