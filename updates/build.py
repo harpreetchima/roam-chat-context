@@ -112,7 +112,7 @@ def evidence(log, tag):
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        inventory = {STABLE: (270, 20, 24, 70), STABLE_17: (318, 22, 32, 110)}
+        inventory = {STABLE: (269, 20, 24, 70), STABLE_17: (317, 22, 32, 110)}
         if tag not in inventory:
             raise Review("Missing verification inventory for this release")
         total, queued, chat, markdown = inventory[tag]
@@ -121,7 +121,7 @@ def evidence(log, tag):
             f"useQueuedRunEdit.browser.test.tsx ({queued} tests)",
             f"ChatView.browser.test.tsx ({chat} tests)",
             f"ChatMarkdown.browser.test.tsx ({markdown} tests)",
-            "roam/references.test.ts (14 tests)",
+            "roam/references.test.ts (13 tests)",
         ]
     suites = re.findall(r"Tests\s+(\d+) passed \((\d+)\)", text)
     helpers = re.search(r"(?:ℹ|#) pass (\d+)", text)

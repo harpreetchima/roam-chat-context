@@ -329,40 +329,19 @@ test("legacy graphs stay offline for vault suggestions until identified as Deskt
   assert.equal((await catalog.read(scope, revision, page, signal())).hits[0].title, "Page A");
 });
 
-test("a truncated Obsidian policy blocks suggestions and previously selected notes", async (t) => {
-  const { dir, change, catalog } = fixture(t);
-  mkdirSync(join(dir, ".obsidian"));
-  writeFileSync(join(dir, ".gitignore"), "");
-  writeFileSync(join(dir, "Private.md"), "secret");
-  const { id } = (await change("folder", { root: dir })).folders[0];
-  const { revision } = await change("grant", { id, scope, enabled: true });
-  const query = { id, action: "search", kind: "page", fragment: "Private" };
-  const search = () => catalog.read(scope, revision, query, signal());
-  const { hits } = await search();
-  assert.equal(hits.length, 1);
-  const read = () => catalog.read(scope, revision, { id, action: "resolve", refs: hits }, signal());
-  const config = join(dir, ".obsidian/app.json");
-  writeFileSync(config, JSON.stringify({ userIgnoreFilters: ["Private"] }));
-  assert.deepEqual((await search()).hits, []);
-  await assert.rejects(read(), /missing/);
-  writeFileSync(config, "");
-  await assert.rejects(search(), SyntaxError);
-  await assert.rejects(read(), SyntaxError);
-});
-
 test("vault paths stay local and fresh policies apply to both headers and selected bodies", async (t) => {
   const { dir, catalog, change } = fixture(t);
   const root = join(dir, "Notes");
   for (const sub of ["Plans", ".obsidian", ".hidden", "Archive"])
     mkdirSync(join(root, sub), { recursive: true });
   const put = (path: string, text = "Secret") => writeFileSync(join(root, path), text);
-  put(".gitignore", "*.md\n!Plans/other.md\n");
+  put(".gitignore", "*.md\n!Plans/other.md\n!Archive/x.md\n!.hidden/y.md\n");
   put("Plans/.gitignore", "!*.md\nprivate.md\n");
-  put(
-    ".obsidian/app.json",
-    JSON.stringify({ userIgnoreFilters: ["", null, 42, "Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"] }),
-  );
-  for (const path of [
+  const policy = JSON.stringify({
+    userIgnoreFilters: ["", null, 42, "Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"],
+  });
+  put(".obsidian/app.json", policy);
+  const excluded = [
     "Plans/private.md",
     "Plans/tmp.md",
     "Plans/draft.md",
@@ -370,8 +349,8 @@ test("vault paths stay local and fresh policies apply to both headers and select
     "hidden.md",
     "Archive/x.md",
     ".hidden/y.md",
-  ])
-    put(path);
+  ];
+  for (const path of excluded) put(path);
   const text = "\uFEFF---\r\ntitle: 'Cafe\u0301 outline'\r\n---\r\nSecret body [[Invisible]]";
   put("Plans/001.MD", text);
   put("Plans/other.md", "---\ntitle: [list]\n---\nSecret");
@@ -400,7 +379,7 @@ test("vault paths stay local and fresh policies apply to both headers and select
   assert.deepEqual(await search("001"), [hit]);
   assert.equal((await search("other"))[0].title, "other");
   assert.deepEqual(await search("Secret"), []);
-  for (const fragment of ["private", "tmp", "draft", "hidden", "Archive/x"]) {
+  for (const fragment of ["private", "tmp", "draft", "hidden", "Archive/x", ".dot", "alias"]) {
     assert.deepEqual(await search(fragment), []);
   }
   put("Plans/tmp-sibling.md", "");
@@ -422,23 +401,19 @@ test("vault paths stay local and fresh policies apply to both headers and select
       signal(),
     );
   put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: [] }));
+  assert.equal((await search("Archive/x"))[0].path, "Archive/x.md");
   assert.deepEqual((await read(uid)).hits, [{ ...hit, text }]);
   put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: ["Plans/001"] }));
+  assert.deepEqual(await search("001"), []);
   await assert.rejects(read(uid), /missing/);
+  put(".obsidian/app.json", "");
+  await assert.rejects(search("001"), SyntaxError);
+  await assert.rejects(read(uid), SyntaxError);
   put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: "invalid" }));
   await assert.rejects(search("CAFÉ"), /invalid-input/);
   await assert.rejects(read(uid), /invalid-input/);
-  put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: ["", null, 42, "Archive/", "/[/", "Plans/tmp", "/draft\\.md$/"] }));
-  for (const path of [
-    "Plans/private.md",
-    "Plans/tmp.md",
-    "Plans/draft.md",
-    "Plans/.dot.md",
-    "hidden.md",
-    "Archive/x.md",
-    ".hidden/y.md",
-    "Plans/alias.md",
-  ])
+  put(".obsidian/app.json", policy);
+  for (const path of [...excluded, "Plans/alias.md"])
     await assert.rejects(
       read(noteId(id, path, statSync(join(root, path), { bigint: true }))),
       /missing/,
@@ -459,7 +434,7 @@ test("a vault lookup walks once, stops at the last selection and never inspects 
   const { dir, change } = fixture(t);
   const root = join(dir, "Fixture");
   mkdirSync(root);
-  for (let i = 0; i < 12; i++) writeFileSync(join(root, "note" + i + ".md"), "text");
+  for (let i = 0; i < 4; i++) writeFileSync(join(root, "note" + i + ".md"), "text");
   const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
   const counts = { entries: 0, headers: 0, bodies: 0 };
   const { hits } = await markdown(
@@ -468,8 +443,8 @@ test("a vault lookup walks once, stops at the last selection and never inspects 
     signal(),
     counts,
   );
-  assert.equal(hits.length, 8);
-  assert.deepEqual(counts, { entries: 12, headers: 12, bodies: 0 });
+  assert.equal(hits.length, 4);
+  assert.deepEqual(counts, { entries: 4, headers: 4, bodies: 0 });
   const refs = [hits[2], hits[0], hits[2]].map(({ uid }) => ({ kind: "vault", uid }));
   const bodyCounts = { entries: 0, headers: 0, bodies: 0 };
   assert.deepEqual(
@@ -512,51 +487,55 @@ test("version 2 grants survive adding a vault and rollback requires removing it 
   assert.throws(() => openCatalog(dir, vault, source), /Invalid graph catalog/);
 });
 
-test("an exact title outranks more than a batch of partial matches", async (t) => {
+test("exact titles outrank partial matches and exact paths outrank titles", async (t) => {
   const { dir, change } = fixture(t);
   const root = join(dir, "Studio");
   mkdirSync(root);
-  for (let i = 0; i < 48; i++) writeFileSync(join(root, "Project outline " + i + ".md"), "");
-  const entries = opendirSync(root, { bufferSize: 128 });
-  let path = "";
-  for (let entry; (entry = entries.readSync());) path = entry.name;
-  entries.closeSync();
-  writeFileSync(join(root, path), "---\ntitle: Project outline\n---\n");
   const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
-  const { hits } = await markdown(
-    folder,
-    { action: "search", kind: "page", fragment: "PROJECT OUTLINE" },
-    signal(),
-  );
-  assert.equal(hits.length, 8);
-  assert.equal(hits[0].path, path);
-});
-
-for (const count of [12, 48]) {
-  test(`an exact root path outranks earlier matching titles among ${count} notes`, async (t) => {
-    const { dir, change } = fixture(t);
-    const root = join(dir, "Studio");
-    mkdirSync(root);
-    for (let i = 0; i < count; i++) writeFileSync(join(root, `outline${i}.md`), "");
+  // Use traversal order so that an early return after eight hits loses the winner.
+  const namesInOrder = () => {
     const entries = opendirSync(root, { bufferSize: 128 });
     const names: string[] = [];
     for (let entry; (entry = entries.readSync());) names.push(entry.name);
     entries.closeSync();
-    const path = names.pop()!;
-    const fragment = path.slice(0, -3);
-    for (const name of names) writeFileSync(join(root, name), `---\ntitle: ${fragment}\n---\n`);
-    const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+    return names;
+  };
+  const first = async (fragment: string, path: string) => {
     const { hits } = await markdown(folder, { action: "search", kind: "page", fragment }, signal());
     assert.equal(hits.length, 8);
-    assert.equal(hits[0].path, path);
-  });
-}
+    assert.equal(hits[0].path, path, fragment);
+  };
+  for (let i = 0; i < 9; i++) mkdirSync(join(root, `dir${i}`));
+  const dirs = namesInOrder();
+  const target = dirs.pop()!;
+  for (const prefix of [...dirs, ""]) {
+    const subdir = join(root, prefix, target);
+    mkdirSync(subdir, { recursive: true });
+    writeFileSync(join(subdir, "README.md"), "");
+  }
+  await first(`${target}/README`, `${target}/README.md`);
+  for (const dir of [...dirs, target]) rmSync(join(root, dir), { recursive: true });
+
+  for (const count of [9, 33]) {
+    for (let i = 0; i < count; i++) writeFileSync(join(root, `Project outline ${i}.md`), "");
+    const names = namesInOrder();
+    const path = names.pop()!;
+    if (count === 33) {
+      writeFileSync(join(root, path), "---\ntitle: Project outline\n---\n");
+      await first("PROJECT OUTLINE", path);
+      writeFileSync(join(root, path), "");
+    }
+    const fragment = path.slice(0, -3);
+    for (const name of names) writeFileSync(join(root, name), `---\ntitle: ${fragment}\n---\n`);
+    await first(fragment, path);
+  }
+});
 
 test("search cutoff returns completed batches and skips unfinished work", async (t) => {
   const { dir, change } = fixture(t);
   const root = join(dir, "Studio");
   mkdirSync(join(root, "Nested"), { recursive: true });
-  for (let i = 0; i < 40; i++) writeFileSync(join(root, "Nested", `Project ${i}.md`), "");
+  for (let i = 0; i < 33; i++) writeFileSync(join(root, "Nested", `Project ${i}.md`), "");
   const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
   const counts = { entries: 0, headers: 0, bodies: 0 };
   const result = await markdown(folder, { action: "search", kind: "page", fragment: "project" },
@@ -629,26 +608,20 @@ test("a replacement at the selected path is rejected before reading its body", a
   assert.notEqual((await search()).hits[0].uid, refs[0].uid);
 });
 
-
-test("qualified paths remain reachable and long frontmatter titles resolve", async (t) => {
+test("long frontmatter titles are searchable and resolve with the full body", async (t) => {
   const { dir, change } = fixture(t);
   const root = join(dir, "Studio");
   mkdirSync(root);
-  for (let i = 0; i < 40; i++) {
-    const folder = join(root, `prefix${i}`, "target");
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "README.md"), "");
-  }
-  mkdirSync(join(root, "target"));
   const text = `---\nmetadata: ${"x".repeat(18000)}\ntitle: Project outline\n---\nBody`;
-  writeFileSync(join(root, "target", "README.md"), text);
+  writeFileSync(join(root, "README.md"), text);
   const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
-  const search = (fragment: string) => markdown(folder, { action: "search", kind: "page", fragment }, signal());
-  const qualified = await search("target/README");
-  assert.equal(qualified.hits[0].path, "target/README.md");
-  const titled = await search("Project outline");
-  assert.equal(titled.hits[0].path, "target/README.md");
-  const resolved = await markdown(folder, { action: "resolve", refs: [{ kind: "vault", uid: titled.hits[0].uid }] }, signal());
+  const { hits } = await markdown(
+    folder,
+    { action: "search", kind: "page", fragment: "Project outline" },
+    signal(),
+  );
+  assert.equal(hits[0].title, "Project outline");
+  const resolved = await markdown(folder, { action: "resolve", refs: hits }, signal());
   assert.equal(resolved.hits[0].title, "Project outline");
   assert.equal(resolved.hits[0].text, text);
 });

@@ -1,4 +1,3 @@
-// A new hit per scenario so replay can change the source after queueing.
 export function vaultNote(text = "") {
   const graphId = "12345678-1111-4000-8888-123456789abc";
   return {

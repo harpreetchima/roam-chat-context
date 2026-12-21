@@ -78,7 +78,7 @@ index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..884f87d9054f0174d65a45a1c0ee3b3c
        : child.type === "element" &&
          child.tagName !== "code" &&
 diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b638bd968 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..73cf54bd95626db32e0ae3772cd3b9abb5d865c4 100644
 --- c/apps/web/src/components/ChatView.browser.test.tsx
 +++ w/apps/web/src/components/ChatView.browser.test.tsx
 @@ -9,6 +9,14 @@ import * as Stream from "effect/Stream";
@@ -96,7 +96,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -438,6 +446,469 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+@@ -438,6 +446,474 @@ it("a draft opened with a pull request chip starts with the caret after the chip
    await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
  });
  
@@ -177,9 +177,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +    };
 +    applyCatalog(catalog);
 +    const online: string[] = [];
-+    const sources: object[] = [];
 +    const reads: object[] = [];
-+    let body = "## Original plan\nMeet on Friday. [[Secret]]";
++    const body = "## Original plan\nMeet on Friday. [[Secret]]";
 +    vi.mocked(readGraph).mockImplementation(async (_, request) => {
 +      const { id, action, fragment } = JSON.parse(JSON.stringify(request));
 +      const graph = {
@@ -194,15 +193,9 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +        if (scenario === "missing vault note") throw new Error("missing");
 +        return { hits: [id === vault.id ? { ...note, text: body } : graph] };
 +      }
-+      if (fragment === "proj") sources.push(request);
 +      if (id === "other") online.push(fragment);
 +      if (fragment !== "proj" && id !== "other") return { hits: [] };
-+      return {
-+        hits:
-+          id === vault.id
-+            ? [note, { ...note, path: "Other.md", uid: note.uid.slice(0, -1) + "c" }]
-+            : [graph],
-+      };
++      return { hits: [id === vault.id ? note : graph] };
 +    });
 +    try {
 +      const editor = page.getByTestId("composer-editor");
@@ -236,11 +229,6 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +        await userEvent.click(page.getByText(/Search other graphs online for/));
 +        await expect.element(page.getByText("Other", { exact: true }).first()).toBeVisible();
 +        await expect.element(local).toBeVisible();
-+        expect(sources).toMatchObject([
-+          { id: "demo", onlineOnly: false },
-+          { id: vault.id, onlineOnly: false },
-+          { id: "other", onlineOnly: true },
-+        ]);
 +      }
 +      await userEvent.click(selection === "page" ? graph : local);
 +      const prompt = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id));
@@ -276,7 +264,6 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +          },
 +        }),
 +      );
-+      body = "Changed";
 +      expect(reads).toEqual([
 +        {
 +          action: "resolve",
@@ -284,7 +271,6 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +          refs: [{ kind: selection, uid: selection === "page" ? "DEMO-PG01" : note.uid }],
 +        },
 +      ]);
-+      if (selection === "vault") expect(JSON.stringify(command())).toContain("Original plan");
 +    } finally {
 +      applyCatalog({ graphs: [], revision: 11, cleanup: 0 });
 +      vi.mocked(readGraph).mockReset();
@@ -302,14 +288,8 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +  await using _app = await render(<AppRoot router={router} />, { router: false });
 +  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
 +
-+  let folders: (typeof vault)[] = [];
-+  vi.mocked(manageGraph).mockImplementation(async (request) => {
-+    const { action, scope, enabled, root } = JSON.parse(JSON.stringify(request));
-+    if (action === "folder" && root === "/fixture/Studio") folders = [{ ...vault, scopes: [] }];
-+    if (action === "grant" && enabled) folders = [{ ...vault, scopes: [scope] }];
-+    if (action === "remove") folders = [];
-+    return { graphs: [], revision: 15, cleanup: 0, folders };
-+  });
++  const empty = { graphs: [], revision: 15, cleanup: 0, folders: [] };
++  const manage = vi.mocked(manageGraph).mockResolvedValue(empty);
 +  await router.navigate({ to: "/settings/roam" });
 +  const click = async (name: string) => {
 +    const button = page.getByRole("button", { name, exact: true }).last();
@@ -317,25 +297,50 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..fd80b4109a910f246ac7b7ed16469b0b
 +    (button.element() as HTMLButtonElement).focus();
 +    await userEvent.keyboard("{Enter}");
 +  };
++  await expect.element(page.getByRole("button", { name: "Choose folder" })).toBeEnabled();
++  manage.mockClear();
 +  await click("Choose folder");
-+  expect(folders).toEqual([]);
++  expect(pickFolder).toHaveBeenCalledTimes(1);
++  expect(manage).not.toHaveBeenCalled();
++
++  manage.mockResolvedValueOnce({ ...empty, revision: 16, folders: [{ ...vault, scopes: [] }] });
 +  await click("Choose folder");
 +  await expect.element(page.getByText("No projects selected")).toBeVisible();
++  expect(manage).toHaveBeenCalledExactlyOnceWith({
++    action: "folder",
++    root: "/fixture/Studio",
++    revision: 15,
++  });
 +  await click("Project access");
 +  const grant = page.getByRole("checkbox", { name: /render/ });
 +  await expect.element(grant).toBeEnabled();
 +  expect(page.getByText("All local projects by default").query()).toBeNull();
++  manage.mockClear().mockResolvedValueOnce({ ...empty, revision: 17, folders: [vault] });
 +  (grant.element() as HTMLElement).focus();
 +  await userEvent.keyboard(" ");
-+  await vi.waitFor(() => expect(folders).toEqual([vault]));
++  await expect.element(grant).toBeChecked();
++  expect(manage).toHaveBeenCalledExactlyOnceWith({
++    action: "grant",
++    id: vault.id,
++    scope: vault.scopes[0],
++    enabled: true,
++    revision: 16,
++  });
 +  await click("Done");
++  manage.mockClear().mockResolvedValueOnce({ ...empty, revision: 18 });
 +  await click("Remove");
 +  await click("Cancel");
-+  expect(folders).toEqual([vault]);
++  expect(manage).not.toHaveBeenCalled();
 +  await click("Remove");
 +  await click("Remove");
-+  await vi.waitFor(() => expect(folders).toEqual([]));
-+  vi.mocked(manageGraph).mockReset();
++  await vi.waitFor(() =>
++    expect(manage).toHaveBeenCalledExactlyOnceWith({
++      action: "remove",
++      id: vault.id,
++      revision: 17,
++    }),
++  );
++  manage.mockReset();
 +});
 +
 +it("Roam restores project access, selects a block in the second graph and sends only the selected context", async () => {

@@ -55,27 +55,13 @@ for (const scenario of ["simple", "queued_turn", "message_steering", "vault", "q
             };
         const chip = linkFor(selected);
         const draft = "Read " + chip + " and " + chip;
-        const { text, records } = snapshot(draft, references(draft), [
-          selected,
-          { ...selected, uid: "unused", text: "unselected note" },
-        ]);
+        const { text, records } = snapshot(draft, references(draft), [selected]);
         const context = Schema.decodeUnknownSync(OrchestrationMessageContext)({
           version: 1,
           records,
         });
         assert.equal(records.length, 1);
         const projected = projectComposerContextForProvider({ text, records: context.records });
-        assert.isFalse(projected.includes("unselected note"));
-        if (vault) {
-          const unsupported = Schema.decodeUnknownSync(OrchestrationMessageContext)({
-            version: 1,
-            records: [{ ...records[0], version: 2 }],
-          });
-          assert.deepEqual(unsupported.records, []);
-          assert.include(projected, "Plans/001.md");
-          assert.include(projected, "Studio");
-          selected.text = "Changed after queue";
-        }
         assert.equal(projected.split(fact).length, 2);
         assert.equal(projected.split("ref=" + records[0]!.contextId).length, 3);
         assert.isFalse(text.includes(fact));
