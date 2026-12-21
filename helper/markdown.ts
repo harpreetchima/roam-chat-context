@@ -42,7 +42,10 @@ async function policy(path: string) {
   }
 }
 
-// Exclusion semantics adapted from roam-vaults/src/core/ignore.ts (MIT).
+// Exclusion semantics reference roam-vaults/src/core/ignore.ts at ea57fe6 (MIT):
+// NFC paths, Obsidian prefixes and file-only regexes, malformed filters,
+// nearest matching .gitignore rules, and directory pruning. Filesystem checks
+// and rejection of malformed policy files are local and intentionally stricter.
 // MIT License
 //
 // Copyright (c) 2026 Matt Sweeney
@@ -87,11 +90,13 @@ async function obsidian(root: string) {
   });
 }
 
-const headerLimit = 16 * 1024;
+const noteLimit = 4 * 64000;
 async function readHeader(file: FileHandle, size: number, signal: AbortSignal) {
   // Probe only the opening fence (including a possible UTF-8 BOM) for plain notes.
-  const buffer = Buffer.allocUnsafe(Math.min(size, headerLimit));
+  const buffer = Buffer.allocUnsafe(Math.min(size, noteLimit));
   let length = 0;
+  let scanned = 0;
+  let line = -1; // -1: outside a candidate; 0..3: leading dashes; 4: trailing CR
   while (length < buffer.length) {
     signal.throwIfAborted();
     const count = Math.min(buffer.length - length, length < 6 ? 6 - length : 512);
@@ -99,9 +104,17 @@ async function readHeader(file: FileHandle, size: number, signal: AbortSignal) {
     if (!bytesRead) break;
     length += bytesRead;
     if (length < 6) continue;
-    const prefix = buffer.toString("utf8", 0, length);
-    if (!/^\uFEFF?---/.test(prefix)) return "";
-    if (/\n---[ \t]*\r?\n/.test(prefix)) return prefix;
+    if (scanned === 0 && !/^\uFEFF?---/.test(buffer.toString("utf8", 0, length))) return "";
+    for (; scanned < length; scanned++) {
+      const byte = buffer[scanned]!;
+      if (byte === 10) {
+        if (line === 3 || line === 4) return buffer.toString("utf8", 0, length);
+        line = 0;
+      } else if (line >= 0 && line < 3 && byte === 45) line++;
+      else if (line === 3 && (byte === 32 || byte === 9)) { /* trailing whitespace */ }
+      else if (line === 3 && byte === 13) line = 4;
+      else line = -1;
+    }
   }
   return buffer.toString("utf8", 0, length);
 }
@@ -195,15 +208,15 @@ export async function markdown(
       } else {
         uid = noteId(id, path, stat);
         if (!wanted.has(uid)) throw new Failure(404, "missing");
-        if (stat.size > 4 * 64000) throw new Error("Note too large");
+        if (stat.size > noteLimit) throw new Error("Note too large");
         if (counts) counts.bodies++;
         const bytes = await file.readFile({ signal });
         text = utf8.decode(bytes);
-        header = bytes.toString("utf8", 0, headerLimit);
+        header = text;
       }
       const stem = parse(path).name.normalize();
       const title = titleOf(header, stem);
-      if (query && !lower(stem).includes(query) && !lower(title).includes(query)) return;
+      if (query && !lower(path.slice(0, -parse(path).ext.length)).includes(query) && !lower(title).includes(query)) return;
       return {
         graph: name,
         kind: "vault" as const,
@@ -219,6 +232,7 @@ export async function markdown(
   const hits: NonNullable<Awaited<ReturnType<typeof inspect>>>[] = [];
   const batch: string[] = [];
   let exact = 0;
+  let exactPath = false;
   let incomplete = false;
   async function flush() {
     const results = await Promise.allSettled(batch.splice(0).map(inspect));
@@ -230,10 +244,14 @@ export async function markdown(
       }
       const hit = result.value;
       if (!hit) continue;
-      if (lower(hit.title) === query) {
-        hits.splice(exact++, 0, hit);
+      if (lower(hit.path.slice(0, -parse(hit.path).ext.length)) === query) {
+        hits.unshift(hit);
+        exactPath = true;
         if (hits.length > 8) hits.pop();
-        if (exact === 8) break;
+      } else if (lower(hit.title) === query) {
+        hits.splice(exact++ + Number(exactPath), 0, hit);
+        if (hits.length > 8) hits.pop();
+        if (exact === 8 && !query.includes("/")) break;
       } else if (hits.length < 8) hits.push(hit);
     }
   }
@@ -246,7 +264,7 @@ export async function markdown(
     }
     return false;
   };
-  const done = () => (query ? exact === 8 || timedOut : !wanted.size);
+  const done = () => (query ? (exact >= 8 && !query.includes("/")) || timedOut : !wanted.size);
   async function walk(dir: string) {
     const full = join(root, dir);
     let policyText, entries;

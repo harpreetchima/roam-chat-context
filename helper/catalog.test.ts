@@ -339,6 +339,20 @@ test("vault paths stay local and fresh policies apply to both headers and select
   assert.deepEqual(await search("001"), [hit]);
   assert.equal((await search("other"))[0].title, "other");
   assert.deepEqual(await search("Secret"), []);
+  for (const fragment of ["private", "tmp", "draft", "hidden", "Archive/x"]) {
+    assert.deepEqual(await search(fragment), []);
+  }
+  put("Plans/tmp-sibling.md", "");
+  assert.deepEqual(await search("tmp-sibling"), []); // Prefix excludes siblings too.
+  put("Plans/sibling.md", "");
+  assert.equal((await search("sibling"))[0].path, "Plans/sibling.md");
+  put("Plans/Cafe\u0301.md", "");
+  mkdirSync(join(root, "Plans/nested/draft.md"), { recursive: true });
+  put("Plans/nested/draft.md/allowed.md", "");
+  assert.equal((await search("allowed"))[0].path, "Plans/nested/draft.md/allowed.md");
+  put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: ["Plans/Café"] }));
+  assert.equal((await search("Café")).some((item) => item.path === "Plans/Cafe\u0301.md"), false);
+
   const read = (uid: string) =>
     catalog.read(
       scope,
@@ -346,7 +360,10 @@ test("vault paths stay local and fresh policies apply to both headers and select
       { id, action: "resolve", refs: [{ kind: "vault", uid }] },
       signal(),
     );
+  put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: [] }));
   assert.deepEqual((await read(uid)).hits, [{ ...hit, text }]);
+  put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: ["Plans/001"] }));
+  await assert.rejects(read(uid), /missing/);
   put(".obsidian/app.json", JSON.stringify({ userIgnoreFilters: "invalid" }));
   await assert.rejects(search("CAFÉ"), /invalid-input/);
   await assert.rejects(read(uid), /invalid-input/);
@@ -529,4 +546,28 @@ test("a replacement at the selected path is rejected before reading its body", a
   await assert.rejects(read(), /missing/);
   assert.equal(counts.bodies, 1);
   assert.notEqual((await search()).hits[0].uid, refs[0].uid);
+});
+
+
+test("qualified paths remain reachable and long frontmatter titles resolve", async (t) => {
+  const { dir, change } = fixture(t);
+  const root = join(dir, "Studio");
+  mkdirSync(root);
+  for (let i = 0; i < 40; i++) {
+    const folder = join(root, `prefix${i}`, "target");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "README.md"), "");
+  }
+  mkdirSync(join(root, "target"));
+  const text = `---\nmetadata: ${"x".repeat(18000)}\ntitle: Project outline\n---\nBody`;
+  writeFileSync(join(root, "target", "README.md"), text);
+  const folder = { ...(await change("folder", { root })).folders[0], root: realpathSync(root) };
+  const search = (fragment: string) => markdown(folder, { action: "search", kind: "page", fragment }, signal());
+  const qualified = await search("target/README");
+  assert.equal(qualified.hits[0].path, "target/README.md");
+  const titled = await search("Project outline");
+  assert.equal(titled.hits[0].path, "target/README.md");
+  const resolved = await markdown(folder, { action: "resolve", refs: [{ kind: "vault", uid: titled.hits[0].uid }] }, signal());
+  assert.equal(resolved.hits[0].title, "Project outline");
+  assert.equal(resolved.hits[0].text, text);
 });
