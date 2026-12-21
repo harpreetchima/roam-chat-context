@@ -18,7 +18,9 @@ export interface GraphInfo extends ProjectAccess {
   name: string;
   checked: number;
 }
+export type FolderInfo = Pick<GraphInfo, "name" | "id" | "scopes">;
 export interface Catalog {
+  folders?: FolderInfo[];
   revision: number;
   graphs: GraphInfo[];
   cleanup: number;

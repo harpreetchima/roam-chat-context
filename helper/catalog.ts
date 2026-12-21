@@ -1,15 +1,22 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { markdown, register, type Folder } from "./markdown.ts";
+import { isAbsolute, join } from "node:path";
 import { execFile } from "node:child_process";
 import { connectGraph, Failure, type Graph, validName } from "./roam.ts";
 import { connectionKind, normalizeToken, type Connection } from "./token.ts";
-import { requireInput, reference } from "./input.ts";
+import { requireInput, reference, resolutionBatch, searchFragment } from "./input.ts";
 import { allowsProject, scopeEnvironment, validScope, type ProjectAccess } from "./access.ts";
 
 type Credential = { name: string; slot: string };
 type Entry = Credential & ProjectAccess & { id: string; checked: number; connection?: Connection };
-type Manifest = { version: 2; revision: number; entries: Entry[]; pending: Credential[] };
+type Manifest = {
+  version: 2 | 3;
+  revision: number;
+  entries: Entry[];
+  folders: Folder[];
+  pending: Credential[];
+};
 type Body = Record<string, unknown>;
 export type Vault = {
   get: (entry: Credential) => Promise<string>;
@@ -63,7 +70,7 @@ function validEnvironment(value: unknown): value is string {
   return typeof value === "string" && validScope(JSON.stringify([value, "project"]));
 }
 
-function grant(old: Entry, { scope, enabled, environment }: Body): Entry {
+function grant<T extends ProjectAccess>(old: T, { scope, enabled, environment }: Body): T {
   requireInput(typeof enabled === "boolean");
   if (environment !== undefined) {
     requireInput(validEnvironment(environment) && scope === undefined);
@@ -105,17 +112,40 @@ export function parseToken(value: unknown) {
   return normalizeToken(value);
 }
 
+async function readGraph(graph: Graph, body: Body, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (body.action !== "search") return graph.resolve(resolutionBatch(body).map(reference), signal);
+  const { kind } = body;
+  requireInput(kind === "block" || kind === "page");
+  return (await graph.search(kind, searchFragment(body.fragment), signal))
+    .slice(0, 8)
+    .map((hit) => ({ ...hit, text: hit.text.slice(0, 200) }));
+}
+
 export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   const file = join(dir, "graphs.json");
   let db: Manifest;
   try {
     db = JSON.parse(readFileSync(file, "utf8"));
     requireInput(
-      db.version === 2 &&
+      (db.version === 2 || db.version === 3) &&
         Array.isArray(db.entries) &&
         Array.isArray(db.pending) &&
         Number.isSafeInteger(db.revision),
     );
+    if (db.version === 2 && db.folders === undefined) db.folders = [];
+    requireInput(Array.isArray(db.folders));
+    for (const row of db.folders) {
+      requireInput(
+        typeof row.root === "string" &&
+          isAbsolute(row.root) &&
+          typeof row.name === "string" &&
+          typeof row.id === "string" &&
+          !("allProjects" in row) &&
+          Array.isArray(row.scopes) &&
+          row.scopes.every(validScope),
+      );
+    }
     for (const row of db.entries) {
       requireInput(
         validName(row.name) &&
@@ -138,7 +168,7 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
     }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid graph catalog");
-    db = { version: 2, revision: 0, entries: [], pending: [] };
+    db = { version: 2, revision: 0, entries: [], folders: [], pending: [] };
   }
   let changing = false;
   const current = new Map<string, AbortController>();
@@ -146,25 +176,29 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
   // Learn legacy kinds on a successful saved-key test, without touching disk or
   // opening the keyring simply to render Settings. Slots change on replacement.
   const identified = new Map<string, Connection>();
+  const connectionOf = (e: Entry) => e.connection ?? identified.get(e.slot);
   function list() {
     return {
       revision: db.revision,
       cleanup: db.pending.length,
+      folders: db.folders.map(({ id, name, scopes }) => ({ id, name, scopes })),
       graphs: db.entries.map((e) => ({
         ...metadata(e),
         scopes: e.scopes,
         checked: e.checked,
-        connection: e.connection ?? identified.get(e.slot),
+        connection: connectionOf(e),
         ...(e.allProjects ? { allProjects: e.allProjects } : {}),
       })),
     };
   }
   function commit(next: Manifest) {
+    // A pre-vault helper must reject catalogs with folder grants on rollback.
+    next.version = next.folders.length ? 3 : 2;
     atomic(file, next);
     db = next;
   }
-  function changed(entries: Entry[], pending = db.pending) {
-    commit({ ...db, entries, pending, revision: db.revision + 1 });
+  function changed(entries: Entry[], pending = db.pending, folders = db.folders) {
+    commit({ ...db, entries, pending, folders, revision: db.revision + 1 });
     for (const controller of current.values()) controller.abort();
     current.clear();
   }
@@ -181,9 +215,6 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
       });
     }
   }
-  async function load(entry: Credential) {
-    return create(entry.name, await vault.get(entry));
-  }
   // Never infer project authorization from a keyring entry or the order of the graph list.
   async function manage(body: Body, signal: AbortSignal) {
     const { action, id, revision } = body;
@@ -193,6 +224,24 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
     try {
       if (action === "cleanup") {
         await cleanup();
+        return list();
+      }
+      if (action === "folder") {
+        const info = await register(body.root, db.folders);
+        signal.throwIfAborted();
+        changed(db.entries, db.pending, [...db.folders, { ...info, id: randomUUID(), scopes: [] }]);
+        return list();
+      }
+      const folder = db.folders.find((e) => e.id === id);
+      if (folder) {
+        requireInput(action === "remove" || (action === "grant" && body.environment === undefined));
+        changed(
+          db.entries,
+          db.pending,
+          action === "remove"
+            ? db.folders.filter((e) => e !== folder)
+            : db.folders.map((e) => (e === folder ? grant(e, body) : e)),
+        );
         return list();
       }
       const old = db.entries.find((e) => e.id === id);
@@ -270,38 +319,34 @@ export function openCatalog(dir: string, vault: Vault, create = connectGraph) {
     requireInput(validScope(scope));
     return {
       revision: db.revision,
+      folders: db.folders
+        .filter((e) => allowsProject(e, scope))
+        .map(({ id, name }) => ({ id, name })),
       graphs: db.entries.filter((e) => allowsProject(e, scope)).map(metadata),
     };
   }
   async function read(scope: string, revision: number, body: Body, signal: AbortSignal) {
-    const entry = db.entries.find((e) => e.id === body.id);
+    const entry =
+      db.folders.find((e) => e.id === body.id) ?? db.entries.find((e) => e.id === body.id);
     if (revision !== db.revision) throw new Failure(409, "stale");
     if (!entry || !allowsProject(entry, scope)) throw new Failure(403, "forbidden");
     if (!current.has(entry.id)) current.set(entry.id, new AbortController());
     signal = AbortSignal.any([signal, current.get(entry.id)!.signal]);
-    const graph = await load(entry);
-    signal.throwIfAborted();
-    let hits;
-    if (body.action === "search") {
-      const { kind, fragment } = body;
-      requireInput(
-        (kind === "block" || kind === "page") &&
-          typeof fragment === "string" &&
-          fragment.trim().length >= 2 &&
-          fragment.length <= 160,
-      );
-      hits = (await graph.search(kind, fragment, signal))
-        .slice(0, 8)
-        .map((hit) => ({ ...hit, text: hit.text.slice(0, 200) }));
-    } else {
-      requireInput(
-        body.action === "resolve" &&
-          Array.isArray(body.refs) &&
-          body.refs.length > 0 &&
-          body.refs.length <= 50,
-      );
-      hits = await graph.resolve(body.refs.map(reference), signal);
+    if ("root" in entry) {
+      const result = await markdown(entry, body, signal);
+      if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
+      return result;
     }
+    // Older frontends search every graph without asking about online suggestions.
+    if (
+      body.action === "search" &&
+      body.kind === "page" &&
+      body.onlineOnly !== true &&
+      connectionOf(entry) !== "desktop" &&
+      db.folders.some((folder) => allowsProject(folder, scope))
+    )
+      throw new Failure(403, "forbidden");
+    const hits = await readGraph(create(entry.name, await vault.get(entry)), body, signal);
     if (revision !== db.revision || signal.aborted) throw new Failure(409, "stale");
     return { hits };
   }

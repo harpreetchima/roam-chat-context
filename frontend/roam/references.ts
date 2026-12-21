@@ -10,8 +10,11 @@ import {
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 
-export type RoamKind = "block" | "page";
+import type { Connection } from "./token";
+
+export type RoamKind = "block" | "page" | "vault";
 export interface RoamHit {
+  path?: string;
   graphId?: string;
   graph: string;
   kind: RoamKind;
@@ -29,7 +32,8 @@ export type Target = {
 export type Session = {
   scope: string;
   revision: number;
-  graphs: { id: string; name: string }[];
+  graphs: { id: string; name: string; connection?: Connection }[];
+  folders?: { id: string; name: string }[];
 };
 export type Occurrence = {
   start: number;
@@ -41,12 +45,22 @@ export type Occurrence = {
   graph?: string;
   graphId?: string;
 };
-export const roamKind = (kind: string) => kind === "roam-block" || kind === "roam-page";
+export const roamKind = (kind: string) =>
+  kind === "roam-block" || kind === "roam-page" || kind === "roam-vault";
 
-export function triggerAt(text: string, cursor: number) {
+export function vaultId(uid: string) {
+  return /^rv1_([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})_[\w-]{43}_[\w-]{43}$/.exec(uid)?.[1];
+}
+function contextKey(hit: RoamHit) {
+  if (hit.kind !== "vault") return key(hit.graph, hit.uid, hit.graphId);
+  if (!hit.graphId || vaultId(hit.uid) !== hit.graphId) throw new Error("Invalid vault note");
+  return ComposerContextId.make(hit.uid);
+}
+
+export function triggerAt(text: string, cursor: number, blocks = true) {
   const tail = text.slice(Math.max(0, cursor - 166), cursor);
   const match = /(?:^|[^\\])(\[\[|\(\()([^\n\r()[\]{}]{0,160})$/.exec(tail);
-  if (!match || isInsideMarkdownCode(text, cursor)) return null;
+  if (!match || (!blocks && match[1] === "((") || isInsideMarkdownCode(text, cursor)) return null;
   const query = match[2] ?? "";
   const rangeStart = cursor - query.length - 2;
   if (/(?:\]\(|\{\{[^}]*|!\s*)$/.test(tail.slice(0, tail.length - query.length - 2))) return null;
@@ -92,15 +106,19 @@ export function identity(id: string): { graph: string; uid: string; graphId?: st
 
 export function linkFor(hit: RoamHit) {
   const kind = "roam-" + hit.kind;
-  const short = hit.kind === "block" ? rawFor(hit) : hit.title;
+  const short = hit.kind === "page" ? hit.title : rawFor(hit);
   return formatComposerContextReference({
     kind,
-    contextId: key(hit.graph, hit.uid, hit.graphId),
+    contextId: contextKey(hit),
     label: short,
   });
 }
 export const rawFor = (hit: RoamHit) =>
-  hit.kind === "block" ? "((" + hit.uid + "))" : "[[" + hit.title + "]]";
+  hit.kind === "vault"
+    ? hit.graph + " · " + hit.path + " · " + hit.title
+    : hit.kind === "block"
+      ? "((" + hit.uid + "))"
+      : "[[" + hit.title + "]]";
 export const urlFor = (hit: RoamHit) =>
   "https://roamresearch.com/#/app/" +
   encodeURIComponent(hit.graph) +
@@ -128,6 +146,19 @@ export function references(text: string) {
   const chips: Occurrence[] = [];
   for (const ref of collectComposerContextReferences(text)) {
     if (!roamKind(ref.kind)) continue;
+    if (ref.kind === "roam-vault") {
+      const graphId = vaultId(ref.contextId);
+      if (!graphId) throw new Error("Invalid vault reference");
+      chips.push({
+        start: ref.start,
+        end: ref.end,
+        source: ref.source,
+        kind: "vault",
+        graphId,
+        uid: ref.contextId,
+      });
+      continue;
+    }
     const binding = identity(ref.contextId);
     if (!binding) throw new Error("Invalid Roam reference");
     chips.push({
@@ -152,13 +183,13 @@ export function snapshot(text: string, refs: Occurrence[], hits: RoamHit[]) {
   for (const ref of refs) {
     const hit = hits.find(
       (h) =>
-        h.graph === ref.graph &&
+        (ref.kind === "vault" ? !!ref.graphId : h.graph === ref.graph) &&
         (!ref.graphId || h.graphId === ref.graphId) &&
         h.kind === ref.kind &&
         (ref.uid ? h.uid === ref.uid : h.title === ref.title),
     );
     if (!hit) throw new Error("Unavailable Roam reference");
-    const contextId = key(hit.graph, hit.uid, hit.graphId);
+    const contextId = contextKey(hit);
     const kind = "roam-" + hit.kind;
     const source = rawFor(hit);
     const payload = { ...hit, source, fetchedAt };
@@ -179,6 +210,29 @@ export function snapshot(text: string, refs: Occurrence[], hits: RoamHit[]) {
 export function readSnapshot(record: ComposerContextRecord | undefined): RoamHit | null {
   if (!record || !roamKind(record.kind) || !("payload" in record)) return null;
   const hit = record.payload as Partial<RoamHit> | null;
+  if (record.kind === "roam-vault") {
+    const id = vaultId(record.contextId);
+    if (
+      !id ||
+      hit?.kind !== "vault" ||
+      hit.uid !== record.contextId ||
+      hit.graphId !== id ||
+      typeof hit.graph !== "string" ||
+      typeof hit.title !== "string" ||
+      typeof hit.text !== "string" ||
+      typeof hit.path !== "string"
+    )
+      return null;
+    return {
+      kind: "vault",
+      graph: hit.graph,
+      graphId: id,
+      title: hit.title,
+      text: hit.text,
+      path: hit.path,
+      uid: hit.uid,
+    };
+  }
   const binding = identity(record.contextId);
   if (
     !hit ||

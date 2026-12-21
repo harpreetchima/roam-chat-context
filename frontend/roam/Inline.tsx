@@ -25,6 +25,7 @@ export function RoamInline({ hit, current = false }: { hit: RoamHit; current?: b
   const gt = useGT();
   const [copied, setCopied] = useState("");
   const raw = rawFor(hit);
+  const vault = hit.kind === "vault";
   const text = hit.kind === "block" ? hit.text || raw : raw;
   const copy = async (content: string) => {
     try {
@@ -44,7 +45,7 @@ export function RoamInline({ hit, current = false }: { hit: RoamHit; current?: b
             className="inline cursor-pointer text-left underline decoration-dotted underline-offset-2"
           />
         }
-        title={hit.graph + " · " + raw}
+        title={vault ? hit.path : hit.graph + " · " + raw}
       >
         {text}
         {current ? (
@@ -58,18 +59,35 @@ export function RoamInline({ hit, current = false }: { hit: RoamHit; current?: b
         <PopoverTitle>
           {hit.graph} · {hit.title}
         </PopoverTitle>
-        <div className="my-2 max-h-56 overflow-auto whitespace-pre-wrap text-sm">{text}</div>
+        {vault ? (
+          <div className="text-muted-foreground wrap-anywhere text-xs">{hit.path}</div>
+        ) : null}
+        <div className="my-2 max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere text-sm">
+          {vault ? hit.text : text}
+        </div>
         <div className="flex flex-wrap items-center gap-1 text-xs">
-          <code>{raw}</code>
-          <Button type="button" variant="ghost" size="xs" onClick={() => void copy(raw)}>
-            <T>Copy reference</T>
-          </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => void copy(text)}>
+          {!vault ? (
+            <>
+              {" "}
+              <code>{raw}</code>
+              <Button type="button" variant="ghost" size="xs" onClick={() => void copy(raw)}>
+                <T>Copy reference</T>
+              </Button>
+            </>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => void copy(vault ? hit.text : text)}
+          >
             <T>Copy text</T>
           </Button>
-          <a className="underline" href={urlFor(hit)} target="_blank" rel="noreferrer">
-            <T>Open in Roam</T>
-          </a>
+          {!vault ? (
+            <a className="underline" href={urlFor(hit)} target="_blank" rel="noreferrer">
+              <T>Open in Roam</T>
+            </a>
+          ) : null}
           <span role="status">{copied}</span>
         </div>
       </PopoverPopup>
@@ -121,6 +139,7 @@ export function RoamReply({
         const hit = readSnapshot(record);
         if (
           hit &&
+          hit.kind !== "vault" &&
           !saved.some((h) => h.graph === hit.graph && h.uid === hit.uid && h.text === hit.text)
         )
           saved.push(hit);
@@ -128,7 +147,7 @@ export function RoamReply({
     }
   }
   const eligible = new Set<string>();
-  if (relevant && (session || saved.length)) {
+  if (relevant && (session?.graphs.length || saved.length)) {
     for (const ref of literalReferences(text)) eligible.add(ref.source);
   }
   const uids = [...eligible]
@@ -139,7 +158,7 @@ export function RoamReply({
   const lookupIds = uids.join(",");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one bounded read for a completed reply, cancelled when it leaves the timeline
   useEffect(() => {
-    if (!session || streaming || !lookupIds) return;
+    if (!session?.graphs.length || streaming || !lookupIds) return;
     const controller = new AbortController();
     void lookup(
       session,

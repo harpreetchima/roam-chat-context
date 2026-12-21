@@ -18,3 +18,18 @@ export function reference(value: unknown): Reference {
   );
   return { kind, title: value.title };
 }
+
+export function searchFragment(value: unknown) {
+  requireInput(typeof value === "string" && value.trim().length >= 2 && value.length <= 160);
+  return value;
+}
+
+export function resolutionBatch(body: Record<string, unknown>): unknown[] {
+  requireInput(
+    body.action === "resolve" &&
+      Array.isArray(body.refs) &&
+      body.refs.length > 0 &&
+      body.refs.length <= 50,
+  );
+  return body.refs;
+}
