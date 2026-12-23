@@ -118,9 +118,9 @@ async function probe({ port, phase, code, descriptor }) {
       return { word: error.message, fingerprint, lostReply };
     }
   } else if (phase === "enroll") await connector.authorize(code);
-  let state = await connector.manage({ action: "list" });
+  let state = await connector.graphTransport.manage({ action: "list" });
   if (!state.graphs.length)
-    state = await connector.manage({
+    state = await connector.graphTransport.manage({
       action: "save",
       name: "Other",
       token,
@@ -145,24 +145,24 @@ async function probe({ port, phase, code, descriptor }) {
     refs: [{ kind: "block", uid: "TEST-0001" }],
   };
   const before = requests;
-  const [first] = await Promise.all([connector.read(session, body), connector.read(session, body)]);
+  const [first] = await Promise.all([connector.graphTransport.read(session, body), connector.graphTransport.read(session, body)]);
   if (requests - before !== 6) throw new Error("Expected one shared session");
   const now = Date.now;
   Date.now = () => now() + 901000;
-  const renewing = connector.read(session, body);
+  const renewing = connector.graphTransport.read(session, body);
   queueMicrotask(() => {
     Date.now = now;
   });
   await renewing;
   if (requests - before !== 10) throw new Error("Expiry did not renew exactly once");
-  const page = await connector.read(session, {
+  const page = await connector.graphTransport.read(session, {
     action: "search", kind: "page", fragment: "Pag", id: state.graphs[0].id,
   });
   if (page.hits[0]?.title !== "Page A") throw new Error("Page search failed");
   if (phase === "restore") {
     await connector.forget();
     try {
-      await connector.read(session, body);
+      await connector.graphTransport.read(session, body);
       throw new Error("Session survived forget");
     } catch (err) {
       if (err.message !== "authorize") throw err;

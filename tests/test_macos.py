@@ -61,8 +61,8 @@ class Desktop(unittest.TestCase):
         import build
 
         for tag, other, total, queued, chat, markdown in [
-            (source.STABLE, source.STABLE_17, 263, 19, 20, 71),
-            (source.STABLE_17, source.STABLE, 311, 21, 28, 111),
+            (source.STABLE, source.STABLE_17, 263, 19, 17, 71),
+            (source.STABLE_17, source.STABLE, 311, 21, 25, 111),
         ]:
             with self.subTest(tag=tag), patch("sys.platform", "darwin"):
                 self.assertTrue(source.TAG.fullmatch(tag))
@@ -106,18 +106,22 @@ SettingsSidebarNav.composition.browser.test.tsx (3 tests)
 useQueuedRunEdit.browser.test.tsx ({queued} tests)
 ChatView.browser.test.tsx ({chat} tests)
 ChatMarkdown.browser.test.tsx ({markdown} tests)
-Test Files  12 passed (12)
+roam/RoamChat.browser.test.tsx (3 tests)
+Test Files  13 passed (13)
 Tests  {total} passed ({total})
 PASS complete verification
 """)
                     self.assertEqual(build.evidence(log, tag)["web"], total)
                     with self.assertRaises(source.Review):
                         build.evidence(log, other)
-                    log.write_text(
-                        log.read_text().replace("Native approval binds one profile", "")
-                    )
-                    with self.assertRaises(source.Review):
-                        build.evidence(log, tag)
+                    complete = log.read_text()
+                    for required in (
+                        "Native approval binds one profile",
+                        "roam/RoamChat.browser.test.tsx (3 tests)",
+                    ):
+                        log.write_text(complete.replace(required, ""))
+                        with self.assertRaises(source.Review):
+                            build.evidence(log, tag)
 
     @patch("sys.platform", "darwin")
     def test_mac_upgrade_only_migrates_the_trusted_loader(self):

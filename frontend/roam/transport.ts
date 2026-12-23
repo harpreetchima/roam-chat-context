@@ -132,7 +132,7 @@ export async function forget() {
   await rpc(await device(), { action: "forget" });
   await profile(null);
 }
-export async function manage(body: object) {
+async function manage(body: object) {
   return (await rpc(await device(), body)) as unknown as Catalog;
 }
 export async function openRoam(graph: string, uid: string) {
@@ -147,7 +147,7 @@ async function issue(s: Session): Promise<Ticket> {
     until: Number(data.until),
   };
 }
-export async function read(s: Session, body: object, signal?: AbortSignal) {
+async function read(s: Session, body: object, signal?: AbortSignal) {
   for (let attempt = 0; attempt < 2; attempt++) {
     let pending = tickets.get(s);
     if (!pending) {
@@ -167,3 +167,7 @@ export async function read(s: Session, body: object, signal?: AbortSignal) {
   }
   throw new Error("session");
 }
+
+// Only graph operations are replaceable in a synthetic desktop. Pairing and
+// user-activated navigation use the real profile boundary independently.
+export const graphTransport = { manage, read };

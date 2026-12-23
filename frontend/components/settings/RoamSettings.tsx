@@ -9,7 +9,7 @@ import { connectionKind, type Connection } from "../../roam/token";
 import { applyCatalog, scopeOf } from "../../roam/client";
 import { allowsProject } from "../../roam/access";
 import {
-  manage,
+  graphTransport,
   authorize,
   connect,
   forget,
@@ -125,7 +125,8 @@ export function RoamSettings() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read verified device metadata on opening this settings page
   useEffect(() => {
     let alive = true;
-    void manage({ action: "list" })
+    void graphTransport
+      .manage({ action: "list" })
       .then((next) => {
         if (alive) onLoad(next);
       })
@@ -191,7 +192,7 @@ export function RoamSettings() {
           }
         : {};
       if (action !== "test" && key.current) key.current.value = "";
-      const next = await manage({
+      const next = await graphTransport.manage({
         action,
         id: target?.id,
         revision: data?.revision,

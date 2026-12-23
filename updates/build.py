@@ -108,16 +108,17 @@ def evidence(log, tag):
         "RoamContext.integration.test.ts (6 tests)",
         "roam/references.test.ts (",
         "ChatView.browser.test.tsx (",
+        "roam/RoamChat.browser.test.tsx (3 tests)",
+        "Test Files  13 passed (13)",
         "ChatMarkdown.browser.test.tsx (",
         "SettingsSidebarNav.composition.browser.test.tsx (",
     ]
     if sys.platform == "darwin":
-        inventory = {STABLE: (263, 19, 20, 71), STABLE_17: (311, 21, 28, 111)}
+        inventory = {STABLE: (263, 19, 17, 71), STABLE_17: (311, 21, 25, 111)}
         if tag not in inventory:
             raise Review("Missing verification inventory for this release")
         total, queued, chat, markdown = inventory[tag]
         markers += [
-            "Test Files  12 passed (12)",
             f"useQueuedRunEdit.browser.test.tsx ({queued} tests)",
             f"ChatView.browser.test.tsx ({chat} tests)",
             f"ChatMarkdown.browser.test.tsx ({markdown} tests)",
@@ -150,7 +151,11 @@ def evidence(log, tag):
 def fingerprint(tag):
     # Bind work to the reviewed source and tests, not to unrelated Git edits.
     sha = hashlib.sha256((RECIPE + sys.platform).encode())
-    files = [patch(baseline_for(tag)), ROOT / "package-lock.json"]
+    files = [
+        patch(baseline_for(tag)),
+        ROOT / "package.json",
+        ROOT / "package-lock.json",
+    ]
     for folder in ["updates", "checks", "helper"]:
         files.extend(
             sorted(
@@ -161,8 +166,8 @@ def fingerprint(tag):
                 and p.name
                 not in {
                     "test_updates.py",
-                    "nightly.py",
-                    "publish.py",
+                    "dev.py",
+                    "test_dev.py",
                     "service.sh",
                     "mac_cli.py",
                     "mac.sh",
@@ -204,7 +209,9 @@ def build(work, tag, sha, inputs, log, progress):
     progress("applying")
     allowed = apply(work, tag)
     source_tag = baseline_for(tag)
-    identity = hashlib.sha256((tag + sha + inputs).encode()).hexdigest()
+    # Reuse is decided from verified inputs before starting a job. Each fresh
+    # attempt needs its own destination if a crash left an unselected copy.
+    identity = hashlib.sha256((tag + sha + inputs + log.name).encode()).hexdigest()
     lock = digest(work / "pnpm-lock.yaml")
     protected = {name: digest(regular(work, name)) for name in allowed if name != ROUTE}
     progress("preparing")
@@ -225,6 +232,12 @@ def build(work, tag, sha, inputs, log, progress):
     result = evidence(log, tag)
     if any(digest(regular(work, name)) != value for name, value in protected.items()):
         raise Review("Unexpected source changes during verification")
+    route = regular(work, ROUTE).read_text()
+    if (
+        route.count("from './routes/_chat.settings.roam'") != 1
+        or "'/settings/roam'" not in route
+    ):
+        raise Review("Missing generated Roam Settings route")
     changed = set(regular(work, ".git/changed").read_text().splitlines())
     if (
         changed != allowed

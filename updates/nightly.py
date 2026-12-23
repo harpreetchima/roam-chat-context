@@ -313,7 +313,7 @@ def packaged(work, app, folder, tag, log, scenario="normal"):
         raise Review("Packaged T3 launch or reload failed")
 
 
-def finish(work, info, log, app, automatic):
+def finish(work, info, log, app, automatic, installed):
     tag = info["tag"]
     if (
         build.fingerprint(tag) != info["sourceDigest"]
@@ -345,6 +345,11 @@ def finish(work, info, log, app, automatic):
             raise Quarantine("Patch archive changed")
         if resolve(tag) != info["base"]:
             raise Quarantine("Tag moved during verification")
+        if automatic and installed_tag() != installed:
+            print("T3 changed during verification. Staging only.", file=sys.stderr)
+            automatic = False
+        if build.fingerprint(tag) != info["sourceDigest"]:
+            raise Retry("Build inputs changed during the desktop test")
         publish.promote(smoke, LIVE if automatic else STAGING, tag, record)
     return {
         "status": "ready",
@@ -392,9 +397,9 @@ def run_job(db, job, automatic, installed):
         image = Path(temp) / "image"
         image.mkdir()
         shell = desktop_shell(image, tag, sha)
-        result = finish(checkout, info, log, shell, automatic)
+        result = finish(checkout, info, log, shell, automatic, installed)
         job.update(result)
-    if (job.pop("alert", None) or missing) and automatic:
+    if (job.pop("alert", None) or missing) and job.get("activeFolder"):
         notify(
             job,
             "Verified. If bundled T3 is active, select " + str(LIVE),
@@ -404,20 +409,54 @@ def run_job(db, job, automatic, installed):
 
 
 def pending(db, installed, now):
-    def due(j):
-        if j["status"] in ("quarantined", "needs-review"):
-            return False
-        if j["status"] == "ready":
-            return j["tag"] == installed and j.get("inputs") != build.fingerprint(
-                installed
-            )
-        return now >= j.get("nextTry", 0)
+    # Keep the entire history for identity and retry checks. A skipped release
+    # becomes eligible only when installed or explicitly requested.
+    job = db["jobs"].get(installed)
+    if not job or job["status"] in ("needs-review", "quarantined"):
+        return []
+    if job["status"] == "ready":
+        folder = LIVE if job.get("activeFolder") else STAGING
+        if job.get("inputs") == build.fingerprint(installed):
+            selected = publish.pointer(folder, installed)
+            if selected:
+                if selected["current"] != job["record"]:
+                    raise Quarantine("Selection disagrees with verified build")
+                manifest = folder / "builds" / job["record"]["id"] / "connector.json"
+                if manifest.is_file():
+                    return []
+    elif now < job.get("nextTry", 0):
+        return []
+    return [job]
 
-    return sorted(
-        (job for job in db["jobs"].values() if due(job)),
-        key=lambda j: (j["tag"] == installed, j["published"]),
-        reverse=True,
-    )
+
+def reuse(db, job, activate, installed):
+    tag = job["tag"]
+    folder = LIVE if job["activeFolder"] else STAGING
+    selection = publish.pointer(folder, tag)
+    if not selection or selection["current"] != job["record"]:
+        raise Quarantine("Selection disagrees with verified build")
+    info = publish.verify(folder, tag, job["record"])
+    if (
+        info["sourceDigest"] != job["inputs"]
+        or info["checks"] != job["checks"]
+        or info["base"] != job["base"]
+        or info["recipe"] != build.RECIPE
+        or resolve(tag) != info["base"]
+        or build.evidence(Path(job["log"]), tag) != info["checks"]
+        or build.fingerprint(tag) != info["sourceDigest"]
+    ):
+        raise Quarantine("Verification receipt changed. Review and prepare again.")
+    if activate and installed_tag() != installed:
+        raise Retry(
+            "T3 changed during verification. Check the installed release again."
+        )
+    if activate and folder != LIVE:
+        # Preserve a same-tag backup on first enrollment, never unrelated tags.
+        if not publish.pointer(LIVE, tag) and selection.get("previous"):
+            publish.promote(folder, LIVE, tag, selection["previous"])
+        publish.promote(folder, LIVE, tag, job["record"])
+        job["activeFolder"] = True
+        save(db)
 
 
 def check(db, args):
@@ -426,22 +465,25 @@ def check(db, args):
     now = int(time.time())
     if sys.platform == "darwin" and args.action == "check":
         # Never poll or prepare unrelated nightlies on this Mac.
+        job = db["jobs"].get(installed)
         if args.dry_run:
             by_tag(installed)
             if resolve(installed) != COMMITS[installed]:
                 raise Quarantine("Stable tag changed")
-            job = db["jobs"].get(installed, {})
-            ready = job.get("status") == "ready" and job.get(
-                "inputs"
-            ) == build.fingerprint(installed)
+            eligible = not job or bool(pending(db, installed, now))
             print(
                 json.dumps(
                     {
                         "installed": installed,
-                        "wouldPrepare": [] if ready else [installed],
+                        "wouldPrepare": [installed] if eligible else [],
                     }
                 )
             )
+            return 0
+        if job and job["status"] in ("needs-review", "quarantined"):
+            raise Review("Inspect the installed release before explicitly retrying")
+        if job and job["status"] == "retryable" and now < job["nextTry"]:
+            print("Release retry deferred")
             return 0
         args.tag = installed
     if sys.platform == "darwin" and args.tag != installed:
@@ -468,6 +510,9 @@ def check(db, args):
                 notify(job, job["reason"])
         save(db)
         if not queue:
+            job = db["jobs"].get(installed, {})
+            if automatic and job.get("status") == "ready" and not job["activeFolder"]:
+                reuse(db, job, True, installed)
             print("No new eligible builds")
     else:
         tag = args.tag
@@ -485,13 +530,12 @@ def check(db, args):
             )
         ):
             raise Quarantine("Inspect conflicting release identity")
-        if job["status"] == "ready" and job.get("inputs") == build.fingerprint(tag):
-            folder = LIVE if job["activeFolder"] else STAGING
-            publish.verify(folder, tag, job["record"])
-            if automatic and folder != LIVE:
-                publish.promote(folder, LIVE, tag, job["record"])
-                job["activeFolder"] = True
-                save(db)
+        if (
+            args.action != "retry"
+            and job["status"] == "ready"
+            and not pending(db, tag, now)
+        ):
+            reuse(db, job, automatic, installed)
             print("Already verified", tag)
             return 0
         queue = [job]
@@ -555,13 +599,17 @@ def main():
         parser.error("Unsupported release for this platform")
     STATE.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
-    lock = (STATE / "lock").open("a")
-    if args.action not in ("status", "verify", "verify-live"):
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Another nightly operation is in progress", file=sys.stderr)
-            return 75
+    with (STATE / "lock").open("a") as lock:
+        if args.action not in ("status", "verify", "verify-live"):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("Another nightly operation is in progress", file=sys.stderr)
+                return 75
+        return dispatch(args)
+
+
+def dispatch(args):
     db = load()
     automatic = (STATE / "automatic").is_file()
     if args.action == "status":
@@ -592,26 +640,10 @@ def main():
         if (
             not job
             or job["status"] != "ready"
-            or (
-                sys.platform == "darwin"
-                and job.get("inputs") != build.fingerprint(installed)
-            )
+            or job.get("inputs") != build.fingerprint(installed)
         ):
             raise Review("Prepare the installed release first")
-        for tag, j in db["jobs"].items():
-            if sys.platform == "darwin" and tag != installed:
-                continue
-            if j["status"] == "ready" and not j.get("activeFolder"):
-                # Preserve the first verified backup when enrolling a new folder.
-                prepared = publish.pointer(STAGING, tag)
-                if not prepared or prepared["current"] != j["record"]:
-                    raise Quarantine("Prepared selection disagrees with verified build")
-                if not publish.pointer(LIVE, tag) and prepared.get("previous"):
-                    publish.promote(STAGING, LIVE, tag, prepared["previous"])
-                publish.promote(STAGING, LIVE, tag, j["record"])
-                j["activeFolder"] = True
-                save(db)
-        publish.verify(LIVE, installed, job["record"])
+        reuse(db, job, True, installed)
         publish.atomic(STATE / "automatic", {"enabled": True})
         print(LIVE)
         return 0

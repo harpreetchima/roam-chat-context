@@ -12,7 +12,7 @@ import {
   type RoamHit,
   type Target,
 } from "./references";
-import { available, manage, read, type Catalog } from "./transport";
+import { available, graphTransport, type Catalog } from "./transport";
 import { allowsProject } from "./access";
 
 export const scopeOf = (environment: string, project: string | null | undefined) =>
@@ -99,10 +99,10 @@ async function request(
   check(s);
   let hits;
   try {
-    ({ hits } = await read(s, { ...body, id: graph.id }, signal));
+    ({ hits } = await graphTransport.read(s, { ...body, id: graph.id }, signal));
   } catch (err) {
     if (err instanceof Error && err.message === "stale")
-      await manage({ action: "list" }).then(applyCatalog);
+      await graphTransport.manage({ action: "list" }).then(applyCatalog);
     throw err;
   }
   check(s);
@@ -255,7 +255,7 @@ async function resolveDraft(
   }
   // A choice may have remained open long enough for permissions to change.
   if (selected.size) {
-    const data = await manage({ action: "list" });
+    const data = await graphTransport.manage({ action: "list" });
     if (data.revision !== s.revision) {
       applyCatalog(data);
       throw new Error("stale");

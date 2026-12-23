@@ -42,9 +42,11 @@ if [[ "$1" = desktop ]];then
 fi
 vp --version
 # The router generator must run before the type check on a new base.
-(cd apps/web && vp build)
+build_id=$(cat .git/roam-build-id)
+[[ $build_id =~ ^[0-9a-f]{64}$ ]]
+(cd apps/web && vp build --base "/builds/$build_id/")
+python3 -IB "$connector/updates/assets.py"
 export ROAM_ISOLATED_TESTS=1
-export ROAM_BUILD_ID=$(cat .git/roam-build-id)
 bash "$connector/checks/verify.sh"
 git diff --check HEAD -- apps/web pnpm-lock.yaml
 git diff --no-color --diff-algorithm=histogram --src-prefix=c/ --dst-prefix=w/ --binary --full-index HEAD -- apps/web pnpm-lock.yaml >.git/frontend.patch
