@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Edit the connector with [`./dev.sh`](README.md#edit-the-frontend) and run focused reference tests with `./dev.sh check`. Both reuse a matching T3 web checkout.
+- Keep Roam’s browser scenarios here and mount the source chooser separately from T3’s secrets dialog. This resolves the composer conflict starting with Nightly 6533.
+- Build release assets once at their final URL and check their hashes after verification. A changed verifier or connector requires fresh evidence.
+- Limit Linux update checks to the installed version. [Prepare a specific nightly](SETUP.md#control-updates) to have it ready before upgrading. Mac checks remain manual.
 - Open labeled `roam://#/app/<graph>/page/<uid>` links and **Open in Roam** citations in Roam Desktop. A failed launch offers a browser link.
 - Support [T3 Code Nightly 6504](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261220.6504) on Linux. The updater uses this patch as its starting point for later nightlies and verifies each build separately.
 - Approve a new T3 profile from **Settings → Roam Research → Connect this device**. Manual pairing remains available for recovery and replacement, with separate guidance for malformed and expired codes ([#5](https://github.com/harpreetchima/roam-chat-context/issues/5)).
