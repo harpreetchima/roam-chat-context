@@ -1,7 +1,10 @@
 """Offline tests. All publication and ledger writes are in temporary directories."""
 
+import io
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -62,7 +65,9 @@ class Queue(unittest.TestCase):
             patch.object(n.build, "build"),
             patch.object(n, "desktop_shell"),
             patch.object(n, "notify") as notice,
-            patch.object(n, "finish", return_value={"status": "ready"}),
+            patch.object(
+                n, "finish", return_value={"status": "ready", "activeFolder": True}
+            ),
         ):
             n.run_job({"version": 1, "jobs": {s.FIRST: job}}, job, True, s.FIRST)
             notice.assert_called_once()
@@ -101,7 +106,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(db["etag"], "e2")
         self.assertEqual(db["checkpoint"], 23)
         queue = n.pending(db, s.FIRST, 100)
-        self.assertEqual([j["tag"] for j in queue[:2]], [s.FIRST, item(23)["tag_name"]])
+        self.assertEqual([j["tag"] for j in queue], [s.FIRST])
 
     def test_initial_history_and_installed_after_304(self):
         db = {"jobs": {}}
@@ -129,14 +134,103 @@ class Queue(unittest.TestCase):
             n.request("")
         self.assertGreater(error.exception.after, n.time.time() + 1190)
 
-    def test_unchanged_and_blocked_jobs_do_not_repeat(self):
+    @patch.object(Path, "is_file", return_value=True)
+    @patch.object(p, "pointer", return_value={"current": {"id": "a" * 64}})
+    def test_unchanged_and_blocked_jobs_do_not_repeat(self, pointer, is_file):
         db = {"jobs": {}}
         n.discover(db, None, lambda *_: ([item(4, s.BASE)], "x"))
         job = db["jobs"][s.BASE]
+        job["record"] = {"id": "a" * 64}
         for status in ["needs-review", "quarantined", "ready", "retryable"]:
             job.update(status=status, nextTry=10, inputs=fingerprint(s.BASE))
             self.assertFalse(n.pending(db, s.BASE, 9))
         self.assertEqual(n.pending(db, s.BASE, 10), [job])
+
+    @patch("sys.platform", "linux")
+    def test_eleven_skipped_releases_dry_run_upgrade_and_explicit_preparation(self):
+        db = {"jobs": {}, "checkpoint": 1}
+        feed = [item(i) for i in range(12, 1, -1)] + [item(1, s.FIRST)]
+        n.discover(db, s.FIRST, lambda *_: (feed, "next"))
+        self.assertEqual(len(db["jobs"]), 12)
+        current = db["jobs"][s.FIRST]
+        upcoming = feed[0]["tag_name"]
+        current.update(
+            status="ready",
+            activeFolder=True,
+            inputs=fingerprint(s.FIRST),
+            record={"id": "a" * 64},
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(n, "STATE", Path(tmp)),
+            patch.object(n, "discover"),
+            patch.object(n, "save") as save,
+            patch.object(n, "installed_tag", return_value=s.FIRST) as installed,
+            patch.object(n, "LIVE", Path(tmp) / "live"),
+            patch.object(
+                p, "pointer", return_value={"current": current["record"]}
+            ) as pointer,
+            patch.object(n, "run_job") as build,
+            patch.object(n, "by_tag", return_value=(n.release(feed[0]), feed[0])),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            manifest = n.LIVE / "builds" / current["record"]["id"] / "connector.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.touch()
+            n.check(db, Mock(action="check", dry_run=True))
+            self.assertEqual(json.loads(out.getvalue())["wouldPrepare"], [])
+            save.assert_not_called()
+            n.check(db, Mock(action="check", dry_run=False))
+            build.assert_not_called()
+            manifest.unlink()
+            self.assertEqual(n.pending(db, s.FIRST, 1), [current])
+            pointer.return_value = None
+            n.check(db, Mock(action="check", dry_run=False))
+            build.assert_called_once_with(db, current, False, s.FIRST)
+            pointer.return_value = {"current": {}}
+            build.reset_mock()
+            n.check(db, Mock(action="prepare", tag=upcoming))
+            build.assert_called_once_with(db, db["jobs"][upcoming], False, s.FIRST)
+            build.reset_mock()
+            installed.return_value = upcoming
+            n.check(db, Mock(action="check", dry_run=False))
+            build.assert_called_once_with(db, db["jobs"][upcoming], False, upcoming)
+            self.assertEqual(db["checkpoint"], 12)
+
+    @patch("sys.platform", "linux")
+    def test_auto_selects_only_installed_and_rejects_stale_inputs(self):
+        current = {"tag": s.FIRST, "status": "ready", "inputs": fingerprint(s.FIRST)}
+        db = {"jobs": {s.FIRST: current, s.BASE: dict(current, tag=s.BASE)}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(n, "STATE", Path(tmp)),
+            patch.object(n, "CACHE", Path(tmp)),
+            patch.object(n, "load", return_value=db),
+            patch.object(n, "installed_tag", return_value=s.FIRST),
+            patch.object(n, "reuse") as reuse,
+            patch("sys.argv", ["nightly.py", "auto"]),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(n.main(), 0)
+            reuse.assert_called_once_with(db, current, True, s.FIRST)
+            current["inputs"] = "stale"
+            with self.assertRaises(s.Review):
+                n.main()
+            self.assertEqual(n.pending(db, s.FIRST, 0), [current])
+            self.assertEqual(reuse.call_count, 1)
+
+    def test_second_updater_cannot_enter(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(n, "STATE", Path(tmp)),
+            patch.object(n, "CACHE", Path(tmp)),
+            patch("sys.argv", ["nightly.py", "check"]),
+            (Path(tmp) / "lock").open("a") as lock,
+            patch.object(n, "check") as check,
+        ):
+            n.fcntl.flock(lock, n.fcntl.LOCK_EX)
+            self.assertEqual(n.main(), 75)
+            check.assert_not_called()
 
     def test_moved_tag_and_deduplication(self):
         db = {"jobs": {}}
@@ -164,7 +258,7 @@ class Changes(unittest.TestCase):
         self.assertEqual(
             sources, files | {"helper/wire.ts", "helper/access.ts", "helper/token.ts"}
         )
-        self.assertEqual(len(sources), 12)
+        self.assertEqual(len(sources), 13)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
             s.git(work, "init", "-q")
@@ -173,15 +267,26 @@ class Changes(unittest.TestCase):
             for name, src in s.OVERLAY.items():
                 self.assertEqual((work / name).read_bytes(), src.read_bytes())
 
-    def test_stable_mentions_import_is_scoped_to_the_correct_version(self):
+    def test_baseline_and_mentions_import_follow_the_release(self):
         name = s.WEB + "roam/references.test.ts"
-        for tag in (s.FIRST, s.BASE, *s.MAC_TAGS):
+        for tag, base in (
+            (s.STABLE, s.FIRST),
+            (s.STABLE_17, s.STABLE_17),
+            (s.FIRST, s.FIRST),
+            (s.BASE, s.BASE),
+            ("v0.1.17-nightly.20261217.6373", s.BASE),
+            ("v0.1.18-nightly.20261219.6491", s.BASE),
+            (s.NIGHTLY_6504, s.NIGHTLY_6504),
+            ("v0.1.18-nightly.20261220.10000", s.NIGHTLY_6504),
+            ("v0.1.19-nightly.20261221.1", s.NIGHTLY_6504),
+        ):
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(s.baseline_for(tag), base)
                 work = Path(tmp).resolve()
                 s.git(work, "init", "-q")
                 s.overlay(work, tag)
                 expected = s.OVERLAY[name].read_text()
-                if tag == s.STABLE_17:
+                if base in (s.STABLE_17, s.NIGHTLY_6504):
                     expected = expected.replace(
                         '"../composer-editor-mentions"',
                         '"@t3tools/client-runtime/composer-editor/mentions"',
@@ -266,9 +371,31 @@ class Changes(unittest.TestCase):
             with self.assertRaises(s.Review):
                 s.wrap_editor(bad)
 
+    def test_trigger_edits_require_each_declaration_exactly_once(self):
+        before = 'import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";'
+        exported = """export {
+  detectComposerTrigger,
+  type ComposerTrigger,
+  type ComposerTriggerKind,
+} from "@t3tools/shared/composerTrigger";"""
+        text = before + "\n" + exported + "\n// upstream command"
+        self.assertTrue(s.extend_triggers(text).endswith("// upstream command"))
+        for bad in (
+            before,
+            exported,
+            "// " + text,
+            text + "\n" + before,
+            text + "\n" + exported,
+        ):
+            with self.assertRaises(s.Review):
+                s.extend_triggers(bad)
+
     def test_pinned_patches_and_incomplete_tests(self):
-        for tag in (s.BASE, s.FIRST):
-            self.assertEqual(len(s.paths(s.patch(tag), 32)), 32)
+        for tag in s.PINS:
+            self.assertEqual(
+                s.paths(s.patch(tag)),
+                s.UPSTREAM - ({s.TRIGGERS} if tag == s.NIGHTLY_6504 else set()),
+            )
         with tempfile.TemporaryDirectory() as temp:
             log = Path(temp) / "log"
             log.write_text("PASS complete verification")
@@ -294,6 +421,7 @@ class Publication(unittest.TestCase):
         (self.dist / "index.html").write_text(
             f'<script type="module" src="/builds/{ident}/assets/main.js"></script>'
         )
+        p.atomic(self.work / ".git/web-assets.json", p.inventory(self.dist))
         return p.stage(
             self.folder,
             self.work,
@@ -310,6 +438,81 @@ class Publication(unittest.TestCase):
                 "patchSha256": "d" * 64,
             },
         )
+
+    def test_modified_production_output_cannot_be_staged(self):
+        info = p.verify(self.folder, s.FIRST, self.a)
+        (self.dist / "assets/main.js").write_text("changed after build")
+        with self.assertRaises(s.Quarantine):
+            p.stage(self.root / "other", self.work, info)
+        self.assertEqual(p.pointer(self.folder, s.FIRST)["current"], self.a)
+
+    def test_recheck_inputs_after_packaged_test_before_moving_pointer(self):
+        info = p.verify(self.folder, s.FIRST, self.a)
+        log = self.root / "receipt.log"
+        (self.work / ".git/frontend.patch").write_text("patch")
+        info["patchSha256"] = s.digest(self.work / ".git/frontend.patch")
+        with (
+            patch.object(n, "STATE", self.root),
+            patch.object(n, "CACHE", self.root),
+            patch.object(n, "LIVE", self.folder),
+            patch.object(n, "packaged") as desktop,
+            patch.object(n, "resolve", return_value=info["base"]),
+            patch.object(n, "installed_tag", return_value=s.FIRST),
+            patch.object(n.build, "evidence", return_value=info["checks"]),
+            patch.object(
+                n.build, "fingerprint", side_effect=[info["sourceDigest"], "changed"]
+            ),
+            patch.object(p, "promote") as promote,
+            self.assertRaises(s.Retry),
+        ):
+            n.finish(self.work, info, log, None, True, s.FIRST)
+        desktop.assert_called_once()
+        promote.assert_not_called()
+        self.assertEqual(p.pointer(self.folder, s.FIRST)["current"], self.a)
+
+    def test_rollback_remains_blocked_after_next_feed(self):
+        tag = s.FIRST
+        b = self.stage("b")
+        p.activate(self.folder, tag, b)
+        job = {
+            "tag": tag,
+            "record": b,
+            "activeFolder": True,
+            "status": "ready",
+            "releaseId": 1,
+        }
+        db = {"version": 1, "jobs": {tag: job}}
+        with (
+            patch("sys.platform", "linux"),
+            patch.object(n, "STATE", self.root),
+            patch.object(n, "LIVE", self.folder),
+            patch.object(n, "LEDGER", self.root / "ledger.json"),
+        ):
+            n.save(db)
+            self.assertEqual(n.dispatch(Mock(action="rollback", tag=tag)), 0)
+            restored = n.load()
+            n.discover(restored, tag, lambda *_: ([item(2), item(1, tag)], "new"))
+            self.assertEqual(p.pointer(self.folder, tag)["current"], self.a)
+            self.assertEqual(restored["jobs"][tag]["status"], "needs-review")
+            self.assertEqual(n.pending(restored, tag, 10), [])
+
+    def test_stale_or_wrong_receipt_cannot_be_promoted(self):
+        job = {
+            "tag": s.FIRST,
+            "record": self.a,
+            "activeFolder": False,
+            "inputs": "stale",
+        }
+        with (
+            patch.object(n, "STAGING", self.folder),
+            patch.object(p, "promote") as promote,
+        ):
+            with self.assertRaises(s.Quarantine):
+                n.reuse({}, job, True, s.FIRST)
+            job["record"] = self.stage("b")
+            with self.assertRaises(s.Quarantine):
+                n.reuse({}, job, True, s.FIRST)
+            promote.assert_not_called()
 
     def test_pointer_last_and_root_untouched(self):
         before = (self.folder / "index.html").stat()

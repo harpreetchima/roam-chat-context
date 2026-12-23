@@ -1,0 +1,2130 @@
+diff --git c/apps/web/package.json w/apps/web/package.json
+index 153c7bcdf4c5c40706b729b235a7f73cae641028..b7a4517e941f00f2c449eed01e17de46d4287a6d 100644
+--- c/apps/web/package.json
++++ w/apps/web/package.json
+@@ -64,6 +64,7 @@
+     "hast-util-to-jsx-runtime": "^2.3.6",
+     "heic-to": "^1.5.2",
+     "html-url-attributes": "^3.0.1",
++    "jose": "6.3.1",
+     "jszip": "catalog:",
+     "katex": "^0.18.2",
+     "lucide-react": "^0.564.0",
+diff --git c/apps/web/src/components/ChatMarkdown.browser.test.tsx w/apps/web/src/components/ChatMarkdown.browser.test.tsx
+index 7a47c9b38addab9227ea5181e0ea847289f9ee4f..972a1774cff2e6789c2d1395c7b15d0d14d3d174 100644
+--- c/apps/web/src/components/ChatMarkdown.browser.test.tsx
++++ w/apps/web/src/components/ChatMarkdown.browser.test.tsx
+@@ -228,6 +228,12 @@ vi.mock(import("../speech/readAloud"), async () => {
+   };
+ });
+ 
++import { RoamReplyContext } from "../roam/Inline";
++import { openRoam } from "../roam/transport";
++vi.mock(import("../roam/transport"), async (original) => ({
++  ...(await original()),
++  openRoam: vi.fn(),
++}));
+ import ChatMarkdown from "./ChatMarkdown";
+ import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
+ import {
+@@ -527,6 +533,71 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
+   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
+ }
+ 
++it("opens labeled Roam links only on activation and offers a web link on failure", async () => {
++  setup();
++  const uri = "roam://#/app/Demo-2/page/TEST_0001";
++  const open = vi.mocked(openRoam).mockReset().mockResolvedValue(undefined);
++  await using screen = await renderText(
++    [
++      "See [five-block note](" + uri + ").",
++      "[bad](roam://host/#/app/Demo/page/uid) [query](" + uri + "?attr=1)",
++      "[wrong](roam://#/app/Demo/search/uid) [encoded](" + uri + "%2Fextra)",
++      "`[code](" + uri + ")`",
++      '<a href="' + uri + '">raw HTML</a>',
++      "[web](https://roamresearch.com/#/app/Demo-2/page/TEST_0001)",
++    ].join("\n\n"),
++  );
++  const link = screen.getByRole("link", { name: "five-block note" });
++  await expect.element(link).toHaveAttribute("href", uri);
++  expect(screen.container.querySelectorAll('a[href^="roam:"]')).toHaveLength(1);
++  await expect
++    .element(screen.getByRole("link", { name: "web" }))
++    .toHaveAttribute("href", "https://roamresearch.com/#/app/Demo-2/page/TEST_0001");
++  expect(open).not.toHaveBeenCalled();
++  await userEvent.click(link);
++  expect(open).toHaveBeenCalledExactlyOnceWith("Demo-2", "TEST_0001");
++  open.mockRejectedValueOnce(new Error("unavailable"));
++  await userEvent.keyboard("{Enter}");
++  await expect
++    .element(screen.getByRole("link", { name: "Open in browser" }))
++    .toHaveAttribute("href", "https://roamresearch.com/#/app/Demo-2/page/TEST_0001");
++});
++
++it("Roam shows saved text in prose, lists and tables but leaves links and code intact", async () => {
++  setup();
++  const source = "((TEST-0001))";
++  const hit = {
++    kind: "block" as const,
++    graph: "Demo",
++    uid: "TEST-0001",
++    title: "Venue",
++    text: "Confirm <img> by Friday.",
++  };
++  const text = [
++    source,
++    "- " + source,
++    "| Answer |\n| --- |\n| " + source + " |",
++    "\x60" + source + "\x60",
++    "[" + source + "](https://example.com)",
++  ].join("\n\n");
++  await using screen = await render(
++    <RoamReplyContext value={{ saved: [hit], live: [], eligible: new Set([source]) }}>
++      <ChatMarkdown cwd="/tmp/project" text={text} />
++    </RoamReplyContext>,
++  );
++  const chips = screen.container.querySelectorAll("button[data-markdown-copy]");
++  expect([...chips].map((el) => el.textContent)).toEqual([hit.text, hit.text, hit.text]);
++  expect(screen.container.querySelector("button[data-markdown-copy] img")).toBeNull();
++  expect(screen.container.querySelector("code")?.textContent).toBe(source);
++  expect(screen.container.querySelector("a")?.textContent).toBe(source);
++  await userEvent.click(chips[0]!);
++  const open = document.querySelector('a[href="roam://#/app/Demo/page/TEST-0001"]');
++  expect(open).toBeTruthy();
++  vi.mocked(openRoam).mockReset().mockResolvedValue(undefined);
++  await userEvent.click(open!);
++  expect(openRoam).toHaveBeenCalledExactlyOnceWith("Demo", "TEST-0001");
++});
++
+ function buttonsLabelled(container: HTMLElement, label: string) {
+   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
+     (button) => button.getAttribute("aria-label") === label,
+diff --git c/apps/web/src/components/ChatMarkdown.tsx w/apps/web/src/components/ChatMarkdown.tsx
+index 747b7e1126b8773463ddae300c9edba72c84ee7b..c9b7069dc01fb6e270bc8306a8d5e58b10aff203 100644
+--- c/apps/web/src/components/ChatMarkdown.tsx
++++ w/apps/web/src/components/ChatMarkdown.tsx
+@@ -227,6 +227,7 @@ import {
+   withProperties,
+ } from "./chat/markdownIslands";
+ import type { Element as HastElement } from "hast";
++import { RoamLink } from "../roam/Inline";
+ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
+ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+ import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
+@@ -1639,6 +1640,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
+     if (citation) {
+       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+     }
++    const roam = node?.data?.roamDestination;
++    if (roam) {
++      return (
++        <RoamLink target={roam} className={props.className}>
++          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
++        </RoamLink>
++      );
++    }
+     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
+     if (threadLink) {
+       const written = hastPlainTextDeep(node);
+@@ -2404,7 +2413,9 @@ type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["compo
+ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentionSkill>): boolean {
+   return node.children.some((child) =>
+     child.type === "text"
+-      ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
++      ? child.value.includes("((") ||
++        child.value.includes("[[") ||
++        (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
+         collectComposerModelMentions(child.value).length > 0
+       : child.type === "element" &&
+         child.tagName !== "code" &&
+diff --git c/apps/web/src/components/chat/ChatComposer.tsx w/apps/web/src/components/chat/ChatComposer.tsx
+index 75a070a3a2f9b85aad960ae2f10ecd490235409e..e53588521cfe7d96234540de4de340c56c341974 100644
+--- c/apps/web/src/components/chat/ChatComposer.tsx
++++ w/apps/web/src/components/chat/ChatComposer.tsx
+@@ -19,6 +19,9 @@ import {
+   resolveRuntimeModeOptions,
+   runtimeModeDenial,
+ } from "./runtimeModeConfig";
++import { RoamChoices, useRoamScope, useRoamSuggestions } from "../../roam/Composer";
++import { RoamDraft, selectionEdit } from "../../roam/draft";
++import { triggerAt } from "../../roam/references";
+ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+ import { usePrimaryEnvironmentId } from "../../state/environments";
+ import { useRightPanelStore } from "~/rightPanelStore";
+@@ -118,7 +121,7 @@ import {
+   collapseExpandedComposerCursor,
+   composerSubmissionIntentForKey,
+   composerStateAtPromptEnd,
+-  detectComposerTrigger,
++  detectComposerTrigger as detectStandardTrigger,
+   expandCollapsedComposerCursor,
+   formatAssistantCitationForComposer,
+   isPathSuggestionCurrent,
+@@ -828,6 +831,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     supportsQuestionAttachments,
+   });
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
++  const roam = useRoamScope(environmentId, activeProjectId);
+   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+   const {
+     heldRequestIds,
+@@ -854,6 +858,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
+   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
+   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
++  const detectComposerTrigger = (text: string, cursor: number) =>
++    (roam.session && !activePendingProgress && multipleModelSelections === null
++      ? triggerAt(text, cursor)
++      : null) ?? detectStandardTrigger(text, cursor);
+   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
+   const isEditingQueuedMessage = editingQueuedAttachments !== null;
+   const applyThreadModelPick = useApplyThreadModelPick();
+@@ -1526,12 +1534,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     composerPreviewAnnotations.length === 0 &&
+     composerReviewComments.length === 0;
+   const linkedEnvironments = useLinkedEnvironments(environmentId);
+-  const {
+-    items: composerMenuItems,
+-    isLoading: isComposerMenuLoading,
+-    emptyState: composerMenuEmptyState,
+-  } = useComposerMenuItems({
+-    composerTrigger,
++  const roamMenu = useRoamSuggestions(roam.session, composerTrigger);
++  const standardMenu = useComposerMenuItems({
++    composerTrigger: roamMenu ? null : composerTrigger,
++
+     environmentId,
+     linkedEnvironments,
+     gitCwd,
+@@ -1558,15 +1564,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+   });
+ 
++  const {
++    items: composerMenuItems,
++    isLoading: isComposerMenuLoading,
++    emptyState: composerMenuEmptyState,
++  } = roamMenu ?? standardMenu;
+   const composerMenuOpen = Boolean(composerTrigger);
+   const composerMenuSearchKey = composerTrigger
+     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
+     : null;
++  const initialRoamItem =
++    roamMenu?.first &&
++    (composerHighlightedSearchKey !== composerMenuSearchKey || !composerHighlightedItemId)
++      ? roamMenu.first
++      : null;
+   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
+     items: composerMenuItems,
+-    highlightedItemId: composerHighlightedItemId,
++    highlightedItemId: initialRoamItem ?? composerHighlightedItemId,
+     currentSearchKey: composerMenuSearchKey,
+-    highlightedSearchKey: composerHighlightedSearchKey,
++    highlightedSearchKey: initialRoamItem ? composerMenuSearchKey : composerHighlightedSearchKey,
+   });
+   const activeComposerMenuItem =
+     composerMenuItems.find((item) => item.id === activeComposerMenuItemId) ?? null;
+@@ -2624,6 +2640,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     });
+     const { snapshot, trigger } = resolveActiveComposerTrigger();
+     if (!trigger) return;
++    if (item.type === "roam") {
++      const edit = selectionEdit(
++        roam.session,
++        item,
++        composerMenuItemsRef.current,
++        composerTrigger,
++        trigger,
++        snapshot.value,
++      );
++      if (edit && applyPromptReplacement(edit.from, edit.to, edit.text, edit.options))
++        setComposerHighlightedItemId(null);
++      return;
++    }
+     if (item.type === "path") {
+       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
+       const replacement = `${serializeComposerFileLink(item.path)} `;
+@@ -5127,6 +5156,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                   isLoading={isComposerMenuLoading}
+                   triggerKind={composerTriggerKind}
+                   emptyStateText={composerMenuEmptyState}
++                  warning={roamMenu?.warning}
+                   activeItemId={activeComposerMenuItem?.id ?? null}
+                   onHighlightedItemChange={onComposerMenuItemHighlightedStable}
+                   onSelect={onSelectComposerItemStable}
+@@ -5160,102 +5190,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                     onPreviewFileIdChange={setPreviewFileId}
+                   />
+                 ) : null}
+-                <ComposerContextActionsContext value={composerContextActions}>
+-                  <ComposerPromptEditor
+-                    draftKey={composerDraftTargetKey}
+-                    answeringQuestion={activePendingProgress !== null}
+-                    // Switching threads lands focus here, so the label names the thread.
+-                    ariaLabel={
+-                      activeThread
+-                        ? gt`Message ${{ title: activeThread.title }}`
+-                        : gt({ context: "noun, label of the message input" })`Message`
+-                    }
+-                    suggestionListId={composerSuggestionListId}
+-                    activeSuggestionId={
+-                      composerSuggestionListVisible && activeComposerMenuItem
+-                        ? composerSuggestionOptionId(
+-                            composerSuggestionListId,
+-                            activeComposerMenuItem.id,
+-                          )
+-                        : undefined
+-                    }
+-                    editorRef={composerEditorRef}
+-                    richTextEnabled={settings.composerRichTextEnabled}
+-                    literalText={isLiteralPendingAnswer}
+-                    isPathQueryActive={isPathQueryActiveStable}
+-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
+-                    cursor={composerCursor}
+-                    contextRecords={composerContextRecords}
+-                    buildContextClipboardFragment={buildContextClipboardFragmentStable}
+-                    importContextFragment={importContextFragmentStable}
+-                    skills={selectedProviderSkills}
+-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+-                    onChange={onPromptChangeStable}
+-                    onCommandKeyDown={onComposerCommandKeyStable}
+-                    onPageScrollKeyDown={onPageScrollKeyDown}
+-                    onPageScrollKeyUp={onPageScrollKeyUp}
+-                    onPageScrollRelease={onPageScrollRelease}
+-                    onCitationSubmitAndSend={submitCitationAndSendStable}
+-                    onCitationDraftSave={saveCitationDraftToPromptStable}
+-                    citationVoiceDraft={citationVoiceDraft}
+-                    onPaste={onComposerPasteStable}
+-                    placeholder={
+-                      isComposerApprovalState
+-                        ? activePendingApproval?.supportsFeedback
+-                          ? gt`Send feedback to decline this request`
+-                          : gt`Send a message to decline and redirect the agent`
+-                        : activePendingProgress
+-                          ? isChoiceOnlyPendingQuestion
+-                            ? gt`Choose an option above`
+-                            : activePendingProgress.activeQuestion?.options.length === 0
+-                              ? gt`Type your answer`
+-                              : gt`Type your own answer, or leave this blank to use the selected option`
+-                          : projectSelectionRequired
+-                            ? gt`Choose a project above to start a thread`
+-                            : showProviderUnavailable
+-                              ? gt`Enable a provider in Settings to send a message`
+-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+-                    }
+-                    placeholderSuffix={
+-                      offeredPromptSuggestion !== null ? (
+-                        // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
+-                        <button
+-                          type="button"
+-                          tabIndex={-1}
+-                          aria-label={gt`Use suggested prompt`}
+-                          className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+-                          onPointerDown={(event) => event.preventDefault()}
+-                          onClick={() => {
+-                            const accepted = promptSuggestionToAccept(
+-                              offeredPromptSuggestion,
+-                              promptRef.current,
+-                            );
+-                            if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
+-                          }}
+-                        >
+-                          <span className="pointer-coarse:hidden">
+-                            <Kbd dir="ltr" variant="outline">
+-                              ⇥ Tab
+-                            </Kbd>
+-                          </span>
+-                          <span
+-                            aria-hidden="true"
+-                            className="hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex"
++                <RoamDraft value={roam.session}>
++                  <ComposerContextActionsContext value={composerContextActions}>
++                    <ComposerPromptEditor
++                      draftKey={composerDraftTargetKey}
++                      answeringQuestion={activePendingProgress !== null}
++                      // Switching threads lands focus here, so the label names the thread.
++                      ariaLabel={
++                        activeThread
++                          ? gt`Message ${{ title: activeThread.title }}`
++                          : gt({ context: "noun, label of the message input" })`Message`
++                      }
++                      suggestionListId={composerSuggestionListId}
++                      activeSuggestionId={
++                        composerSuggestionListVisible && activeComposerMenuItem
++                          ? composerSuggestionOptionId(
++                              composerSuggestionListId,
++                              activeComposerMenuItem.id,
++                            )
++                          : undefined
++                      }
++                      editorRef={composerEditorRef}
++                      richTextEnabled={settings.composerRichTextEnabled}
++                      literalText={isLiteralPendingAnswer}
++                      isPathQueryActive={isPathQueryActiveStable}
++                      value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
++                      cursor={composerCursor}
++                      contextRecords={composerContextRecords}
++                      buildContextClipboardFragment={buildContextClipboardFragmentStable}
++                      importContextFragment={importContextFragmentStable}
++                      skills={selectedProviderSkills}
++                      className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
++                      onChange={onPromptChangeStable}
++                      onCommandKeyDown={onComposerCommandKeyStable}
++                      onPageScrollKeyDown={onPageScrollKeyDown}
++                      onPageScrollKeyUp={onPageScrollKeyUp}
++                      onPageScrollRelease={onPageScrollRelease}
++                      onCitationSubmitAndSend={submitCitationAndSendStable}
++                      onCitationDraftSave={saveCitationDraftToPromptStable}
++                      citationVoiceDraft={citationVoiceDraft}
++                      onPaste={onComposerPasteStable}
++                      placeholder={
++                        isComposerApprovalState
++                          ? activePendingApproval?.supportsFeedback
++                            ? gt`Send feedback to decline this request`
++                            : gt`Send a message to decline and redirect the agent`
++                          : activePendingProgress
++                            ? isChoiceOnlyPendingQuestion
++                              ? gt`Choose an option above`
++                              : activePendingProgress.activeQuestion?.options.length === 0
++                                ? gt`Type your answer`
++                                : gt`Type your own answer, or leave this blank to use the selected option`
++                            : projectSelectionRequired
++                              ? gt`Choose a project above to start a thread`
++                              : showProviderUnavailable
++                                ? gt`Enable a provider in Settings to send a message`
++                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
++                      }
++                      placeholderSuffix={
++                        offeredPromptSuggestion !== null ? (
++                          // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
++                          <button
++                            type="button"
++                            tabIndex={-1}
++                            aria-label={gt`Use suggested prompt`}
++                            className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
++                            onPointerDown={(event) => event.preventDefault()}
++                            onClick={() => {
++                              const accepted = promptSuggestionToAccept(
++                                offeredPromptSuggestion,
++                                promptRef.current,
++                              );
++                              if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
++                            }}
+                           >
+-                            <ArrowRightIcon className="size-3.5" />
+-                          </span>
+-                        </button>
+-                      ) : undefined
+-                    }
+-                    disabled={
+-                      projectSelectionRequired ||
+-                      isChoiceOnlyPendingQuestion ||
+-                      activePendingIsResponding ||
+-                      speechInput.freezesEditor
+-                    }
+-                    workspaceUnavailable={isChoiceOnlyPendingQuestion}
+-                  />
+-                </ComposerContextActionsContext>
++                            <span className="pointer-coarse:hidden">
++                              <Kbd dir="ltr" variant="outline">
++                                ⇥ Tab
++                              </Kbd>
++                            </span>
++                            <span
++                              aria-hidden="true"
++                              className="hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex"
++                            >
++                              <ArrowRightIcon className="size-3.5" />
++                            </span>
++                          </button>
++                        ) : undefined
++                      }
++                      disabled={
++                        projectSelectionRequired ||
++                        isChoiceOnlyPendingQuestion ||
++                        activePendingIsResponding ||
++                        speechInput.freezesEditor
++                      }
++                      workspaceUnavailable={isChoiceOnlyPendingQuestion}
++                    />
++                  </ComposerContextActionsContext>
++                </RoamDraft>
+                 {showMobilePendingAnswerActions ? (
+                   <div
+                     data-chat-composer-mobile-pending-actions="true"
+@@ -5424,6 +5456,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   );
+   return (
+     <>
++      {roam.scope ? <RoamChoices scope={roam.scope} /> : null}
+       {composerForm}
+       {addProviderRequest ? (
+         <Suspense fallback={null}>
+diff --git c/apps/web/src/components/chat/ComposerCommandMenu.tsx w/apps/web/src/components/chat/ComposerCommandMenu.tsx
+index ce430da4c6b9c4b981579df6e0f8c266e9b705da..1d9b8bff2b0ecb6f2ef3d48dfe9312c38dd70b7b 100644
+--- c/apps/web/src/components/chat/ComposerCommandMenu.tsx
++++ w/apps/web/src/components/chat/ComposerCommandMenu.tsx
+@@ -48,6 +48,7 @@ import { ComposerBanner } from "./ComposerBanner";
+ import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+ 
+ export type ComposerCommandItem =
++  | { id: string; type: "roam"; label: string; description: string; reference: string }
+   | {
+       id: string;
+       type: "path";
+@@ -132,6 +133,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+   isLoading: boolean;
+   triggerKind: ComposerTriggerKind | null;
+   emptyStateText?: string;
++  warning?: string | undefined;
+   activeItemId: string | null;
+   onHighlightedItemChange: (itemId: string | null) => void;
+   onSelect: (item: ComposerCommandItem) => void;
+@@ -256,6 +258,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+           setDescriptionDismissed(true);
+         }}
+       >
++        {props.warning ? (
++          <p role="status" className="text-muted-foreground px-4 py-1 text-xs">
++            {props.warning}
++          </p>
++        ) : null}
+         {props.items.length > 0 ? (
+           <CommandList
+             id={props.listId}
+@@ -361,6 +368,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+         props.onSelect(props.item);
+       }}
+     >
++      {props.item.type === "roam" ? <BlocksIcon className="size-4 shrink-0" /> : null}
+       {props.item.type === "path" ? (
+         <PierreEntryIcon
+           pathValue={props.item.path}
+@@ -437,6 +445,8 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
+ }
+ 
+ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
++  "roam-page": msg("Roam pages"),
++  "roam-block": msg("Roam blocks"),
+   path: msg("Files and folders"),
+   "pull-request": msg("Pull requests"),
+   "slash-command": msg("Commands"),
+diff --git c/apps/web/src/components/chat/SkillInlineText.tsx w/apps/web/src/components/chat/SkillInlineText.tsx
+index 907bc3fd8c4dd80a6b8f9c3fcb9c624be3c3ef08..ecaa7e9b8cc0f56ccf5ae13675e8a99d5058f36f 100644
+--- c/apps/web/src/components/chat/SkillInlineText.tsx
++++ w/apps/web/src/components/chat/SkillInlineText.tsx
+@@ -1,3 +1,6 @@
++import { Fragment } from "react";
++import { replyReference, useRoamReply } from "../../roam/Inline";
++import { bareReferences } from "../../roam/references";
+ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+ import {
+   providerSkillHasFile,
+@@ -23,6 +26,12 @@ function SkillInlineText(props: {
+   environmentId: EnvironmentId | null;
+ }) {
+   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
++  const reply = useRoamReply();
++  if (reply)
++    for (const { start, end, source } of bareReferences(props.text)) {
++      const node = replyReference(reply, source);
++      if (node) chips.push({ start, end, node: <Fragment key={start + ":roam"}>{node}</Fragment> });
++    }
+   for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
+     chips.push({
+       start,
+diff --git c/apps/web/src/components/chat/TimelineAssistantRows.tsx w/apps/web/src/components/chat/TimelineAssistantRows.tsx
+index 7244dcd307e901a93e30967d01b158f18ebebbb5..d8e8b57ab1dbaa5f558dd4a185335f1971afc2b8 100644
+--- c/apps/web/src/components/chat/TimelineAssistantRows.tsx
++++ w/apps/web/src/components/chat/TimelineAssistantRows.tsx
+@@ -1,3 +1,4 @@
++import { RoamReply } from "../../roam/Inline";
+ import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
+ import {
+   clearReadAloudHover,
+@@ -70,44 +71,51 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
+             request={ctx.citationRequest}
+             listRef={ctx.listRef}
+           >
+-            <ChatMarkdown
++            <RoamReply
++              thread={ctx.threadRef}
++              runId={row.projectedItem?.item.runId}
+               text={messageText}
+-              // Adding offsets only at completion replaces static list HTML and clears selections.
+-              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
+-              renderInsights
+-              previewMarkdownFences
+-              cwd={ctx.markdownCwd}
+-              agentDirectories={() => {
+-                const { threadRef, markdownCwd } = ctx;
+-                const reply = row.projectedItem;
+-                if (!threadRef || !reply || !markdownCwd) return [];
+-                const items = readThreadTurnItems(threadRef);
+-                const visited = agentWorkingDirectories(items, reply, markdownCwd);
+-                return [
+-                  () => visited,
+-                  async () =>
+-                    agentDelegateWorktrees(
+-                      items,
+-                      reply,
+-                      [markdownCwd, ...visited],
+-                      await readEnvironmentThreadsWithFamily(
+-                        threadRef.environmentId,
+-                        reply.sourceThreadId,
++              streaming={Boolean(row.message.streaming)}
++            >
++              <ChatMarkdown
++                text={messageText}
++                // Adding offsets only at completion replaces static list HTML and clears selections.
++                speechOffsets={ctx.readAloudEnabled && !emptyResponse}
++                renderInsights
++                previewMarkdownFences
++                cwd={ctx.markdownCwd}
++                agentDirectories={() => {
++                  const { threadRef, markdownCwd } = ctx;
++                  const reply = row.projectedItem;
++                  if (!threadRef || !reply || !markdownCwd) return [];
++                  const items = readThreadTurnItems(threadRef);
++                  const visited = agentWorkingDirectories(items, reply, markdownCwd);
++                  return [
++                    () => visited,
++                    async () =>
++                      agentDelegateWorktrees(
++                        items,
++                        reply,
++                        [markdownCwd, ...visited],
++                        await readEnvironmentThreadsWithFamily(
++                          threadRef.environmentId,
++                          reply.sourceThreadId,
++                        ),
+                       ),
+-                    ),
+-                ];
+-              }}
+-              threadRef={ctx.threadRef ?? undefined}
+-              isStreaming={Boolean(row.message.streaming)}
+-              streamingId={row.message.id}
+-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+-              skills={ctx.skills}
+-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+-              onRunShellCommand={ctx.onRunShellCommand}
+-              onImageExpand={ctx.onImageExpand}
+-              mediaSizes={row.message.mediaSizes}
+-            />
++                  ];
++                }}
++                threadRef={ctx.threadRef ?? undefined}
++                isStreaming={Boolean(row.message.streaming)}
++                streamingId={row.message.id}
++                lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
++                skills={ctx.skills}
++                headingLevelOffset={MESSAGE_HEADING_LEVEL}
++                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
++                onRunShellCommand={ctx.onRunShellCommand}
++                onImageExpand={ctx.onImageExpand}
++                mediaSizes={row.message.mediaSizes}
++              />
++            </RoamReply>
+           </AssistantCitationSource>
+         </div>
+         {!row.showAssistantMeta &&
+diff --git c/apps/web/src/components/chat/TimelineUserMessageRow.tsx w/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+index 292f7e10e7304a50e4e99c2cad16eb8d2c937346..2069ab8332c2c34fbb318abc83dd3f366444b053 100644
+--- c/apps/web/src/components/chat/TimelineUserMessageRow.tsx
++++ w/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+@@ -1,4 +1,6 @@
+ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
++import { RoamInline } from "../../roam/Inline";
++import { readSnapshot } from "../../roam/references";
+ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
+ import { InlineAudioPreview } from "../files/InlineAudioPreview";
+ import { filePreviewKind } from "@t3tools/shared/filePreview";
+@@ -905,6 +907,8 @@ function UserTimelineRow({
+     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
+   };
+   const renderContextReference = (reference: ChatMarkdownContextReference) => {
++    const hit = readSnapshot(resolvedContext.recordsById.get(reference.contextId));
++    if (hit) return <RoamInline hit={hit} />;
+     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
+       return null;
+diff --git c/apps/web/src/components/chat/useComposerSend.ts w/apps/web/src/components/chat/useComposerSend.ts
+index 02450ff27fa333b72c9b65fca9f63f683d97b93f..910b2914ab2551775eeb8ad270a2fed545332525 100644
+--- c/apps/web/src/components/chat/useComposerSend.ts
++++ w/apps/web/src/components/chat/useComposerSend.ts
+@@ -1,3 +1,5 @@
++import { cancelled, fits, prepare, scopeOf, sessionFor } from "../../roam/client";
++import { bareReferences } from "../../roam/references";
+ import * as Equal from "effect/Equal";
+ import { type M, useMessages, msg } from "gt-react";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+@@ -694,7 +696,18 @@ export function useComposerSend(input: ComposerSendInput) {
+       );
+       return true;
+     };
++    const roamScope = scopeOf(environmentId, activeProject?.id);
+     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
++      if (
++        promptAtSend.includes("t3-context://v1/roam-") ||
++        (sessionFor(roamScope) && bareReferences(promptAtSend).length)
++      ) {
++        setThreadError(
++          activeThread.id,
++          m(msg("Roam references require the main chat. Remove them to send a side message.")),
++        );
++        return;
++      }
+       const replyTo =
+         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+       const prompt = withReplyReference(sideChatCommand.prompt, replyTo);
+@@ -898,6 +911,51 @@ export function useComposerSend(input: ComposerSendInput) {
+       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+     const promptForSend = withReplyReference(draftPrompt, replyTo);
+     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
++    let roam: Awaited<ReturnType<typeof prepare>> = null;
++    try {
++      const pending = prepare(
++        roamScope,
++        promptForSend,
++        ctxSelectedProvider,
++        multipleModelSelections === null && !detachedOverride,
++        () => isCurrentRouteThread() && promptRef.current === promptAtSend,
++      );
++      if (pending) {
++        const before = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
++        sendInFlightRef.current = true;
++        try {
++          roam = await pending;
++        } finally {
++          sendInFlightRef.current = false;
++        }
++        const after = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
++        if (
++          !isCurrentRouteThread() ||
++          readPendingEnvironmentChange() !== null ||
++          before?.modelSelectionByProvider !== after?.modelSelectionByProvider ||
++          composerDraftContentChanged(before, after) ||
++          promptRef.current !== promptAtSend ||
++          composerRef.current?.hasPendingAttachments() === true
++        ) {
++          setThreadError(
++            activeThread.id,
++            m(msg("Draft changed while preparing this message. Review it and send again.")),
++          );
++          return;
++        }
++      }
++    } catch (error) {
++      if (error === cancelled) return;
++      setThreadError(
++        activeThread.id,
++        m(
++          msg(
++            "Could not attach Roam sources. Check your graphs and connection, use one Codex or Claude model, or remove the references.",
++          ),
++        ),
++      );
++      return;
++    }
+     if (queuedRunEdit.isEditing) {
+       // A queued message stays in its thread, so saving `/side` would send it to main.
+       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
+@@ -917,7 +975,8 @@ export function useComposerSend(input: ComposerSendInput) {
+       await queuedRunEdit.saveEdit(
+         {
+           modelSelection: ctxSelectedModelSelection,
+-          prompt: promptForSend,
++          prompt: roam?.text ?? promptForSend,
++          roamRecords: roam?.records ?? [],
+           images: composerImages,
+           files: composerFiles,
+           terminalContexts: composerTerminalContexts,
+@@ -1059,7 +1118,7 @@ export function useComposerSend(input: ComposerSendInput) {
+       return;
+     }
+     const threadIdForSend = activeThread.id;
+-    const sendSnapshot = snapshotComposerSend({
++    const sendContents = {
+       prompt: promptForSend,
+       images: composerImages,
+       files: composerFiles,
+@@ -1070,7 +1129,11 @@ export function useComposerSend(input: ComposerSendInput) {
+       threadContexts: composerThreadContexts,
+       environmentContexts: composerEnvironmentContexts,
+       replyTo,
+-    });
++    };
++    const sendSnapshot = snapshotComposerSend(sendContents);
++    const messageTextForSend = roam
++      ? snapshotComposerSend({ ...sendContents, prompt: roam.text }).messageText
++      : sendSnapshot.messageText;
+     const {
+       files: composerFilesSnapshot,
+       attachments: composerAttachmentsSnapshot,
+@@ -1079,7 +1142,6 @@ export function useComposerSend(input: ComposerSendInput) {
+       reviewComments: composerReviewCommentsSnapshot,
+       threadContexts: composerThreadContextsSnapshot,
+       environmentContexts: composerEnvironmentContextsSnapshot,
+-      messageText: messageTextForSend,
+     } = sendSnapshot;
+     let projectIsGitRepo = knownIsGitRepo;
+     if (
+@@ -1201,6 +1263,7 @@ export function useComposerSend(input: ComposerSendInput) {
+     // rebinds them to the persisted id.
+     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
+       buildMessageContext({
++        roamRecords: roam?.records ?? [],
+         terminalContexts: composerTerminalContextsSnapshot,
+         reviewComments: composerReviewCommentsSnapshot,
+         previewAnnotations: composerPreviewAnnotationsSnapshot,
+@@ -1224,6 +1287,13 @@ export function useComposerSend(input: ComposerSendInput) {
+       effort: ctxSelectedPromptEffort,
+       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+     });
++    if (roam && !fits(outgoingMessageText, outgoingMessageContext?.records ?? [])) {
++      setThreadError(
++        threadIdForSend,
++        m(msg("This message exceeds the context limit. Remove some references and try again.")),
++      );
++      return;
++    }
+     if (
+       isCurrentRouteThread() &&
+       composerRef.current?.validateProviderInput(outgoingMessageText) === false
+diff --git c/apps/web/src/components/chat/useQueuedRunEdit.ts w/apps/web/src/components/chat/useQueuedRunEdit.ts
+index 54b966c76822eb5d2f8211ceeab31085e1645a8b..5afc9de6e19cc671039ccfb25fb77f5c4ac7010e 100644
+--- c/apps/web/src/components/chat/useQueuedRunEdit.ts
++++ w/apps/web/src/components/chat/useQueuedRunEdit.ts
+@@ -1,4 +1,6 @@
+ import { getMessages, useMessages, msg } from "gt-react";
++import { roamKind } from "../../roam/references";
++import { fits } from "../../roam/client";
+ import { trimMessageText } from "@t3tools/shared/model";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ 
+@@ -111,6 +113,7 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
+ interface QueuedRunEditContent {
+   readonly modelSelection: ModelSelection;
+   readonly prompt: string;
++  readonly roamRecords?: ReadonlyArray<ComposerContextRecord>;
+   readonly images: ReadonlyArray<ComposerImageAttachment>;
+   readonly files: ReadonlyArray<ComposerFileAttachment>;
+   readonly terminalContexts: ReadonlyArray<TerminalContextDraft>;
+@@ -179,12 +182,14 @@ async function submitQueuedRunEdit(input: {
+     // The edit draft owns thread and machine mentions, so a chip removed while editing is dropped.
+     const keptRecords = (editing.context?.records ?? []).filter(
+       (record) =>
++        !roamKind(record.kind) &&
+         !isDraftOwnedRecord(record) &&
+         (!("attachmentId" in record) ||
+           editing.existingAttachments.some((attachment) => attachment.id === record.attachmentId)),
+     );
+     const newRecords =
+       buildMessageContext({
++        roamRecords: content.roamRecords ?? [],
+         terminalContexts: content.terminalContexts.filter(
+           (context) => context.text.trim().length > 0,
+         ),
+@@ -198,6 +203,10 @@ async function submitQueuedRunEdit(input: {
+           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
+         })),
+       })?.records ?? [];
++    if (content.roamRecords?.length && !fits(editText, [...keptRecords, ...newRecords]))
++      return m(
++        msg("This message exceeds the context limit. Remove some references and try again."),
++      );
+     const result = await input.editQueuedRun({
+       environmentId,
+       input: {
+diff --git c/apps/web/src/components/composerContextPresentation.tsx w/apps/web/src/components/composerContextPresentation.tsx
+index bf1779650c1c5098301eab32c6bd78650a93461e..ae2f2f5ac38462e087b5c00b6200f3dc2fdb73a4 100644
+--- c/apps/web/src/components/composerContextPresentation.tsx
++++ w/apps/web/src/components/composerContextPresentation.tsx
+@@ -60,6 +60,10 @@ import {
+   createContextPresentationRegistry,
+   type ContextPresentationCapability,
+ } from "./contextPresentationRegistry";
++import { RoamDraft, draftLabel } from "../roam/draft";
++import { identity, roamKind } from "../roam/references";
++import { ContextChipShell as RoamChipShell } from "./contextChipParts";
++import { BookOpenIcon } from "lucide-react";
+ import type { ContextChipKind } from "./ContextChip";
+ import {
+   ContextChipPopover,
+@@ -713,6 +717,20 @@ export function ComposerContextReferenceChip(props: {
+   label: string;
+ }): ReactElement {
+   const records = use(ComposerContextRecordsContext);
++  const roam = roamKind(props.kind) ? identity(props.contextId) : null;
++  if (roam)
++    return (
++      <RoamChipShell
++        kind="mention"
++        icon={<BookOpenIcon />}
++        label={draftLabel(
++          use(RoamDraft),
++          props.contextId,
++          props.kind === "roam-page" ? "[[" + props.label + "]]" : props.label,
++        )}
++        tooltip={roam.graph + " · " + roam.uid}
++      />
++    );
+   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
+     label: props.label,
+     onRemove: props.onRemove,
+diff --git c/apps/web/src/components/settings/SettingsScopeSentence.tsx w/apps/web/src/components/settings/SettingsScopeSentence.tsx
+index e58dc1f09dcb62ee190b188f66d2e0fdff257acf..c937234a107d79408a6c8972d413dea34ec0bb0a 100644
+--- c/apps/web/src/components/settings/SettingsScopeSentence.tsx
++++ w/apps/web/src/components/settings/SettingsScopeSentence.tsx
+@@ -62,6 +62,7 @@ import {
+ import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
+ 
+ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
++  "/settings/roam",
+   "/settings/general",
+   "/settings/appearance",
+   "/settings/chat",
+diff --git c/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx w/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx
+index fb05f2021c866f307d5e782779006d3b60cab0f1..9ca91a56bad15a9f42232b01fc796b135ce6e724 100644
+--- c/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx
++++ w/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx
+@@ -18,6 +18,7 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
+   useAvailableSettingsSearchItems: () => settingsSearch.items,
+   useHasSecretProvidersEnvironment: () => false,
+   useHasMcpGatewayEnvironment: () => false,
++  useRoamAvailable: () => false,
+ }));
+ vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+ 
+diff --git c/apps/web/src/components/settings/SettingsSidebarNav.tsx w/apps/web/src/components/settings/SettingsSidebarNav.tsx
+index 32158cb505ae549d1978037789dc72617d30ac4e..2e5dae701aa6a37fe94f4947cb481216d6eb026e 100644
+--- c/apps/web/src/components/settings/SettingsSidebarNav.tsx
++++ w/apps/web/src/components/settings/SettingsSidebarNav.tsx
+@@ -26,6 +26,7 @@ import {
+   PanelsTopLeftIcon,
+   KeyboardIcon,
+   KeyRoundIcon,
++  BookOpenIcon,
+   MicIcon,
+   PaletteIcon,
+   SearchIcon,
+@@ -70,6 +71,7 @@ import {
+ import {
+   useAvailableSettingsSearchItems,
+   useHasMcpGatewayEnvironment,
++  useRoamAvailable,
+   useHasSecretProvidersEnvironment,
+ } from "./useAvailableSettingsSearchItems";
+ import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
+@@ -121,6 +123,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
+   "/settings/connections": ServerIcon,
+   "/settings/access": ShieldCheckIcon,
+   "/settings/secrets": KeyRoundIcon,
++  "/settings/roam": BookOpenIcon,
+   "/settings/maintenance": WrenchIcon,
+   "/settings/labs": FlaskConicalIcon,
+   "/settings/about": InfoIcon,
+@@ -163,6 +166,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+   const navGroups = settingsNavGroups(
+     useHasSecretProvidersEnvironment(),
+     useHasMcpGatewayEnvironment(),
++    useRoamAvailable(),
+   );
+   const results = searchSettings(query, searchableItems, m);
+   const isSearching = query.trim().length > 0;
+diff --git c/apps/web/src/components/settings/settingsSearch.ts w/apps/web/src/components/settings/settingsSearch.ts
+index 4d8f0e5c174850072efd735dff0976262ef00a4b..56b9ab23f2a54f75ac1477f1cfcc56989d0b2566 100644
+--- c/apps/web/src/components/settings/settingsSearch.ts
++++ w/apps/web/src/components/settings/settingsSearch.ts
+@@ -38,6 +38,7 @@ export type SettingsPath =
+   | "/settings/connections"
+   | "/settings/access"
+   | "/settings/secrets"
++  | "/settings/roam"
+   | "/settings/maintenance"
+   | "/settings/labs"
+   | "/settings/about"
+@@ -97,6 +98,7 @@ export interface SettingsSearchAvailability {
+   /** An environment without a provider allow-list, which hides text generators. */
+   readonly hasTextGeneratorsEnvironment?: boolean;
+   readonly hasPrimaryEnvironment?: boolean;
++  readonly hasRoam?: boolean;
+   readonly hasSecretProvidersEnvironment?: boolean;
+   readonly hasMcpGatewayEnvironment?: boolean;
+ }
+@@ -121,6 +123,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+   "/settings/connections": msg("Environments"),
+   "/settings/access": msg("Sharing & access"),
+   "/settings/secrets": msg("Secrets"),
++  "/settings/roam": msg("Roam Research"),
+   "/settings/maintenance": msg("Maintenance"),
+   "/settings/labs": msg("Labs"),
+   "/settings/about": msg("About"),
+@@ -173,7 +176,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+   },
+   {
+     heading: msg("Connections"),
+-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
++    paths: ["/settings/connections", "/settings/access", "/settings/secrets", "/settings/roam"],
+   },
+   {
+     heading: msg("More"),
+@@ -189,9 +192,10 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+ export function settingsNavGroups(
+   hasSecretProvidersEnvironment: boolean,
+   hasMcpGatewayEnvironment: boolean,
++  hasRoam = false,
+ ) {
+   return NAV_GROUPS_BY_AVAILABILITY[
+-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
++    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}${hasRoam ? 1 : 0}`
+   ]!;
+ }
+ 
+@@ -203,10 +207,14 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
+ 
+ /** Built once per combination, so the sidebar gets a stable list. */
+ const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
+-  "11": navGroupsWithout(new Set()),
+-  "10": navGroupsWithout(new Set(["/settings/tools"])),
+-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
+-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
++  "000": navGroupsWithout(new Set(["/settings/roam", "/settings/tools", "/settings/secrets"])),
++  "001": navGroupsWithout(new Set(["/settings/tools", "/settings/secrets"])),
++  "010": navGroupsWithout(new Set(["/settings/roam", "/settings/secrets"])),
++  "011": navGroupsWithout(new Set(["/settings/secrets"])),
++  "100": navGroupsWithout(new Set(["/settings/roam", "/settings/tools"])),
++  "101": navGroupsWithout(new Set(["/settings/tools"])),
++  "110": navGroupsWithout(new Set(["/settings/roam"])),
++  "111": navGroupsWithout(new Set([])),
+ };
+ 
+ export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
+@@ -1716,6 +1724,14 @@ const SETTINGS_SEARCH_ITEMS = [
+       `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
+     ],
+   },
++  {
++    id: "roam",
++    title: msg("Roam Research"),
++    to: "/settings/roam",
++    searchTerms: ["graph key block reference autocomplete page"],
++    desktopOnly: true,
++    localEnvironmentOnly: true,
++  },
+   {
+     id: "secret-providers",
+     title: msg("Secret providers"),
+@@ -1762,6 +1778,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
+   "/settings/connections": "connections",
+   "/settings/access": "connections",
+   "/settings/secrets": null,
++  "/settings/roam": null,
+   "/settings/scheduled-tasks": null,
+   "/settings/tools": null,
+   "/settings/maintenance": null,
+@@ -1892,6 +1909,7 @@ export function filterAvailableSettingsSearchItems(
+   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
+   return items.filter(
+     (item) =>
++      (item.to !== "/settings/roam" || availability.hasRoam === true) &&
+       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
+       (!item.environmentOnly || availability.hasEnvironment) &&
+       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
+diff --git c/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts w/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
+index b94b9f9276e4c6f198f3c79419792c4face338c2..44daf6ee23bd9fa3cba684113bdc837238e2ee5b 100644
+--- c/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
++++ w/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
+@@ -11,6 +11,7 @@ import { desktopWslStateAtom } from "~/state/desktopWslState";
+ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+ import { usePeerLinkHosts } from "~/state/peerLinks";
+ import { hasMcpFailuresAtom } from "~/state/presentation";
++import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
+ import { useEnvironmentQuery } from "~/state/query";
+ import { useEnvironmentScope } from "~/state/session";
+ import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
+@@ -44,6 +45,11 @@ export function useHasMcpGatewayEnvironment() {
+   );
+ }
+ 
++export function useRoamAvailable() {
++  const local = useAtomValue(localEnvironmentIdAtom);
++  return Boolean(local && window.desktopBridge?.getLocalEnvironmentEnabled());
++}
++
+ export function useAvailableSettingsSearchItems() {
+   const { environments } = useEnvironments();
+   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
+@@ -98,6 +104,7 @@ export function useAvailableSettingsSearchItems() {
+     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
+ 
+   return filterAvailableSettingsSearchItems({
++    hasRoam: useRoamAvailable(),
+     localEnvironmentDisabled,
+     hasCloudPublicConfig: cloudPublicConfig,
+     hasEnvironment,
+diff --git c/apps/web/src/i18n/translations/de.json w/apps/web/src/i18n/translations/de.json
+index 336eb0965e8c68c57210e9c446cebf6300c22217..95a277361f4764dd518efbd754af4caaaa850e73 100644
+--- c/apps/web/src/i18n/translations/de.json
++++ w/apps/web/src/i18n/translations/de.json
+@@ -23842,5 +23842,75 @@
+   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
+   "d474542c17ada902": "Überschreibung hinzufügen",
+   "8077d6efcae6cf94": "Issues werden geladen",
+-  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
++  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
++  "61f35d16d45a6822": "Roam verbinden",
++  "207351cabe949ecf": "Einmaliger Kopplungscode",
++  "e8e722cd49228cc3": "Roam ist nicht verfügbar. Prüfe den Konnektor.",
++  "a63558efad22811a": "Roam-Verweise erfordern den Hauptchat. Entferne sie für eine Nebennachricht.",
++  "e7dd729c46424088": "In Roam öffnen",
++  "8b568b25565e32a9": "Verweis kopieren",
++  "3975dc1fe8960d84": "Text kopieren",
++  "d29455430c01ef40": "Roam-Seiten",
++  "268d924d6f673d4c": "Roam-Blöcke",
++  "8e64db450d54430a": "Kopieren fehlgeschlagen",
++  "8a786d7b8908e129": "Gib mindestens zwei Zeichen für die Roam-Suche ein.",
++  "f5c683d7504a3acc": "Keine Ergebnisse in Roam.",
++  "e98121445618e6f1": "Aktuell in Roam",
++  "02462f2e83d5870d": "Roam-Quellen konnten nicht hinzugefügt werden. Prüfe Graphen und Verbindung, wähle ein einzelnes Codex- oder Claude-Modell oder entferne die Verweise.",
++  "8c22e90a532de5c5": "Die Nachricht überschreitet das Kontextlimit. Entferne einige Verweise und versuche es erneut.",
++  "41b9b385d3cdee79": "Roam-Quelle auswählen",
++  "298ff7a5cf4e2568": "Nicht verfügbar",
++  "35e6a88e0fa5477d": "Keine Ergebnisse in Roam.",
++  "1942f482a587bad0": "Verbindungen geändert. Erneut verbinden und noch einmal versuchen.",
++  "13ed346455c0865b": "Schlüsselbund entsperren oder gespeicherten Schlüssel prüfen.",
++  "400c5a1306eaadd5": "Anfragelimit erreicht. Später erneut versuchen.",
++  "731f6c7b3362290f": "Graph bereits hinzugefügt.",
++  "5b5562ed01feac3c": "Roam hat den Zugriff verweigert. Graphnamen und Schlüssel prüfen.",
++  "46f4edcc4c84877c": "Graphnamen und API-Schlüssel prüfen.",
++  "45bf8560254debf8": "Graph hinzufügen",
++  "aeb26bf6fcbadb8b": "Schlüssel ersetzen",
++  "795f6b613f378165": "Entfernen",
++  "2e7dd9450e48e329": "Dieses Gerät vergessen",
++  "fe18a0686d106b06": "Projektzugriff",
++  "fa7e98bb778bc82e": "Lesezugriff bestätigt",
++  "0e357d82616da075": "Zitierte Blocktexte und Seitentitel werden an das Modell gesendet und können im Chatverlauf bleiben.",
++  "3ffb0aa93e2fe522": "Keine Graphen verbunden",
++  "207d667d9366680c": "Keine Projekte ausgewählt",
++  "9f1243b9b76c55ff": "Schlüsselbund muss noch bereinigt werden",
++  "8e9942087cc649d5": "Standardmäßig alle lokalen Projekte",
++  "96991702a832147c": "Alle lokalen Projekte",
++  "dfd684d60f9223dd": "Alle lokalen Projekte außer",
++  "1ddbbd18f7725f62": "Verwende einen Schlüssel mit Lesezugriff. Die Voreinstellung gilt auch für zukünftige lokale Projekte.",
++  "b205a79bcaa8acb1": "Verwende einen Schlüssel mit Lesezugriff. Der Projektzugriff bleibt unverändert.",
++  "45a3aea5baf5fa71": "Die Voreinstellung gilt auch für zukünftige Projekte. Entferne das Häkchen, um Projekte auszuschließen. Deaktiviere die Voreinstellung, um den lokalen Zugriff zurückzusetzen und Projekte einzeln auszuwählen.",
++  "ab3b5821f7c49de0": "Entfernt lokalen Zugriff. Schlüssel separat in Roam widerrufen.",
++  "1ce3aa2f43b11d84": "Gespeicherte Schlüssel und Chatverlauf bleiben erhalten.",
++  "c404674ac931b4cd": "Verbinde…",
++  "2a55fa32c3095a2a": "Graphname",
++  "c7db973da64b6215": "Keine Projekte ausgewählt",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Erneut versuchen oder das gekoppelte Profil mit einem Kopplungscode ersetzen.",
++  "f1923a55bcc9f460": "Einmalcode eingeben. Graph-Token gehören in „Graph hinzufügen“.",
++  "c677367445992b5d": "Code ungültig oder abgelaufen. ./roam.sh connect erneut ausführen.",
++  "4a886efc6443b1bd": "Verbindung abgebrochen.",
++  "ef79f211cdaeb30b": "Profil konnte nicht gespeichert werden. Lokalen Speicher prüfen.",
++  "b589c17b3934e45c": "Nach Updates für Roam Desktop und den Konnektor suchen.",
++  "ce96594ab4c649e3": "Roam Desktop auf diesem Computer öffnen und den Graphen entsperren.",
++  "9f666bd1f19164ca": "Port in ~/.roam-local-api.json prüfen.",
++  "38ea333dbad99732": "Graphnamen prüfen und auf diesem Computer ein Desktop-Token erstellen.",
++  "cb329e3cab6fcba8": "Die Suche erfordert Lesezugriff. Reine Anfüge-Token reichen nicht aus.",
++  "b6320ee50cdedc13": "Vollständiges Graph-Token eingeben. Kopplungscodes verbinden dieses Gerät.",
++  "2bcd89aa60e9288b": "Im Konnektorordner ./roam.sh connect ausführen. Der Code gilt zehn Minuten und ersetzt das bisherige Profil.",
++  "37df8413b7ba695f": "Hilfsdienst mit ./roam.sh status prüfen und erneut verbinden.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Verbindung zum Erkennen testen",
++  "590a85db88b4f958": "Nur zulassen, wenn der Fingerabdruck im Systemdialog übereinstimmt.",
++  "0c86f5c8f6fdd23e": "Dieses Gerät verbinden",
++  "210ec0582cb8ed13": "Dieses Profil zum Verwalten von Verbindungen und Durchsuchen erlaubter Graphen autorisieren.",
++  "8532a77f17e9da55": "Roam Cloud · Suchanfragen gehen an die Roam-Server. Roam kann geschlossen bleiben.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Suchanfragen für diesen Graphen bleiben auf diesem Computer. Graph geöffnet und entsperrt lassen.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Dieses Gerät verbinden",
++  "c4018a2d94ce5905": "API-Token",
++  "cab0190cdb1719fb": "Alle aktivierten Graphen erhalten die Suchbegriffe. T3 speichert Zitate aus vorgemerkten und gesendeten Nachrichten."
+ }
+diff --git c/apps/web/src/i18n/translations/en.json w/apps/web/src/i18n/translations/en.json
+index a0b5adc4e7d8230b48955ea78e534b87be256233..fb298bdd646fdb0c85fad2ed8f375556cf0723e6 100644
+--- c/apps/web/src/i18n/translations/en.json
++++ w/apps/web/src/i18n/translations/en.json
+@@ -23463,5 +23463,75 @@
+   "1c62629150f90c20": "All of this owner's repositories",
+   "d474542c17ada902": "Add override",
+   "8077d6efcae6cf94": "Loading issues",
+-  "cd87cdd348f8dc82": "Could not load issues"
++  "cd87cdd348f8dc82": "Could not load issues",
++  "61f35d16d45a6822": "Connect Roam",
++  "207351cabe949ecf": "One-time pairing code",
++  "e8e722cd49228cc3": "Roam is unavailable. Check the connector.",
++  "a63558efad22811a": "Roam references require the main chat. Remove them to send a side message.",
++  "e7dd729c46424088": "Open in Roam",
++  "8b568b25565e32a9": "Copy reference",
++  "3975dc1fe8960d84": "Copy text",
++  "d29455430c01ef40": "Roam pages",
++  "268d924d6f673d4c": "Roam blocks",
++  "8e64db450d54430a": "Copy failed",
++  "8a786d7b8908e129": "Type at least two characters to search Roam.",
++  "f5c683d7504a3acc": "No Roam results.",
++  "e98121445618e6f1": "Current in Roam",
++  "02462f2e83d5870d": "Could not attach Roam sources. Check your graphs and connection, use one Codex or Claude model, or remove the references.",
++  "8c22e90a532de5c5": "This message exceeds the context limit. Remove some references and try again.",
++  "41b9b385d3cdee79": "Choose a Roam source",
++  "298ff7a5cf4e2568": "Unavailable",
++  "35e6a88e0fa5477d": "No Roam results.",
++  "1942f482a587bad0": "Connections changed. Reconnect and try again.",
++  "13ed346455c0865b": "Unlock the keyring or check the saved key.",
++  "400c5a1306eaadd5": "Rate limited. Try again later.",
++  "731f6c7b3362290f": "Graph already added.",
++  "5b5562ed01feac3c": "Roam rejected access. Check the graph name and key.",
++  "46f4edcc4c84877c": "Check the graph name and API key.",
++  "45bf8560254debf8": "Add graph",
++  "aeb26bf6fcbadb8b": "Replace key",
++  "795f6b613f378165": "Remove",
++  "2e7dd9450e48e329": "Forget this device",
++  "fe18a0686d106b06": "Project access",
++  "fa7e98bb778bc82e": "Read access verified",
++  "0e357d82616da075": "Cited block text and page titles go to the model and may stay in chat history.",
++  "3ffb0aa93e2fe522": "No graphs connected",
++  "207d667d9366680c": "No projects selected",
++  "9f1243b9b76c55ff": "Keyring cleanup pending",
++  "8e9942087cc649d5": "All local projects by default",
++  "96991702a832147c": "All local projects",
++  "dfd684d60f9223dd": "All local projects except",
++  "1ddbbd18f7725f62": "Use a read-only key. The default includes future local projects.",
++  "b205a79bcaa8acb1": "Use a read-only key. Project access stays the same.",
++  "45a3aea5baf5fa71": "The default includes future projects. Uncheck projects to exclude them. Turn off the default to clear local access and choose projects individually.",
++  "ab3b5821f7c49de0": "Removes local access. Revoke the key in Roam separately.",
++  "1ce3aa2f43b11d84": "Saved keys and chat history will remain.",
++  "c404674ac931b4cd": "Connecting…",
++  "2a55fa32c3095a2a": "Graph name",
++  "c7db973da64b6215": "No projects selected",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Try again or use a pairing code to replace a paired profile.",
++  "f1923a55bcc9f460": "Enter the one-time code. Graph tokens go in Add graph.",
++  "c677367445992b5d": "Invalid or expired code. Run ./roam.sh connect again.",
++  "4a886efc6443b1bd": "Connection canceled.",
++  "ef79f211cdaeb30b": "Unable to save this profile. Check desktop storage.",
++  "b589c17b3934e45c": "Check for updates to Roam Desktop and the connector.",
++  "ce96594ab4c649e3": "Open Roam Desktop and unlock the graph on this computer.",
++  "9f666bd1f19164ca": "Check the port in ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Check the graph name and create a Desktop token on this computer.",
++  "cb329e3cab6fcba8": "Search requires read access. Append-only tokens cannot search.",
++  "b6320ee50cdedc13": "Enter a complete graph token. Pairing codes are for connecting this device.",
++  "2bcd89aa60e9288b": "Run ./roam.sh connect in the connector folder. Use the code within ten minutes. This replaces the previous profile.",
++  "37df8413b7ba695f": "Check the helper with ./roam.sh status, then reconnect.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Test connection to identify",
++  "590a85db88b4f958": "Allow only if the system dialog shows the same fingerprint.",
++  "0c86f5c8f6fdd23e": "Connect this device",
++  "210ec0582cb8ed13": "Approve this profile to manage connections and search permitted graphs.",
++  "8532a77f17e9da55": "Roam Cloud · Searches go to Roam’s servers. Roam can stay closed.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Searches stay on this computer for this graph. Keep it open and unlocked.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Connect this device",
++  "c4018a2d94ce5905": "API token",
++  "cab0190cdb1719fb": "All enabled graphs receive search terms. T3 retains queued and sent citations."
+ }
+diff --git c/apps/web/src/i18n/translations/es.json w/apps/web/src/i18n/translations/es.json
+index 016c0028d40e13a0253990ccc15410f142a1980a..59fa32e2683ed200dd95ef20a58ee3c365c8b4cc 100644
+--- c/apps/web/src/i18n/translations/es.json
++++ w/apps/web/src/i18n/translations/es.json
+@@ -23771,5 +23771,75 @@
+   "1c62629150f90c20": "Todos los repositorios de este propietario",
+   "d474542c17ada902": "Añadir anulación",
+   "8077d6efcae6cf94": "Cargando issues",
+-  "cd87cdd348f8dc82": "No se pudieron cargar las issues"
++  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
++  "61f35d16d45a6822": "Conectar Roam",
++  "207351cabe949ecf": "Código de vinculación de un solo uso",
++  "e8e722cd49228cc3": "Roam no está disponible. Revisa el conector.",
++  "a63558efad22811a": "Las referencias de Roam requieren el chat principal. Quítalas para enviar un mensaje lateral.",
++  "e7dd729c46424088": "Abrir en Roam",
++  "8b568b25565e32a9": "Copiar referencia",
++  "3975dc1fe8960d84": "Copiar texto",
++  "d29455430c01ef40": "Páginas de Roam",
++  "268d924d6f673d4c": "Bloques de Roam",
++  "8e64db450d54430a": "Error al copiar",
++  "8a786d7b8908e129": "Escribe al menos dos caracteres para buscar en Roam.",
++  "f5c683d7504a3acc": "Sin resultados en Roam.",
++  "e98121445618e6f1": "Actual en Roam",
++  "02462f2e83d5870d": "No se pudieron adjuntar las fuentes de Roam. Revisa los grafos y la conexión, usa un solo modelo de Codex o Claude o quita las referencias.",
++  "8c22e90a532de5c5": "El mensaje supera el límite de contexto. Quita algunas referencias e inténtalo de nuevo.",
++  "41b9b385d3cdee79": "Elige una fuente de Roam",
++  "298ff7a5cf4e2568": "No disponible",
++  "35e6a88e0fa5477d": "Sin resultados en Roam.",
++  "1942f482a587bad0": "Las conexiones cambiaron. Vuelve a conectarte e inténtalo de nuevo.",
++  "13ed346455c0865b": "Desbloquea el llavero o comprueba la clave guardada.",
++  "400c5a1306eaadd5": "Límite de solicitudes alcanzado. Inténtalo más tarde.",
++  "731f6c7b3362290f": "El grafo ya se ha añadido.",
++  "5b5562ed01feac3c": "Roam denegó el acceso. Comprueba el nombre del grafo y la clave.",
++  "46f4edcc4c84877c": "Comprueba el nombre del grafo y la clave de API.",
++  "45bf8560254debf8": "Añadir grafo",
++  "aeb26bf6fcbadb8b": "Reemplazar clave",
++  "795f6b613f378165": "Quitar",
++  "2e7dd9450e48e329": "Olvidar este dispositivo",
++  "fe18a0686d106b06": "Acceso de proyectos",
++  "fa7e98bb778bc82e": "Acceso de lectura verificado",
++  "0e357d82616da075": "El modelo recibe el texto de los bloques y los títulos de las páginas citadas. Pueden quedar en el historial.",
++  "3ffb0aa93e2fe522": "No hay grafos conectados",
++  "207d667d9366680c": "No hay proyectos seleccionados",
++  "9f1243b9b76c55ff": "Limpieza del llavero pendiente",
++  "8e9942087cc649d5": "Todos los proyectos locales por defecto",
++  "96991702a832147c": "Todos los proyectos locales",
++  "dfd684d60f9223dd": "Todos los proyectos locales excepto",
++  "1ddbbd18f7725f62": "Usa una clave de solo lectura. Se incluyen los futuros proyectos locales por defecto.",
++  "b205a79bcaa8acb1": "Usa una clave de solo lectura. El acceso de los proyectos no cambia.",
++  "45a3aea5baf5fa71": "Se incluyen los futuros proyectos por defecto. Desmarca los que quieras excluir. Desactiva esta opción para quitar el acceso local y elegir proyectos individualmente.",
++  "ab3b5821f7c49de0": "Elimina el acceso local. Revoca la clave en Roam por separado.",
++  "1ce3aa2f43b11d84": "Se conservarán las claves guardadas y el historial del chat.",
++  "c404674ac931b4cd": "Conectando…",
++  "2a55fa32c3095a2a": "Nombre del grafo",
++  "c7db973da64b6215": "No hay proyectos seleccionados",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Vuelve a intentarlo o usa un código de vinculación para sustituir el perfil vinculado.",
++  "f1923a55bcc9f460": "Introduce el código de un solo uso. Los tokens se introducen en Añadir grafo.",
++  "c677367445992b5d": "Código no válido o caducado. Vuelve a ejecutar ./roam.sh connect.",
++  "4a886efc6443b1bd": "Conexión cancelada.",
++  "ef79f211cdaeb30b": "No se pudo guardar el perfil. Comprueba el almacenamiento local.",
++  "b589c17b3934e45c": "Busca actualizaciones de Roam Desktop y del conector.",
++  "ce96594ab4c649e3": "Abre Roam Desktop y desbloquea el grafo en este equipo.",
++  "9f666bd1f19164ca": "Comprueba el puerto en ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Comprueba el nombre del grafo y crea un token de Desktop en este equipo.",
++  "cb329e3cab6fcba8": "La búsqueda requiere acceso de lectura. Los tokens de solo anexado no permiten buscar.",
++  "b6320ee50cdedc13": "Introduce el token completo del grafo. Los códigos de vinculación sirven para conectar este dispositivo.",
++  "2bcd89aa60e9288b": "Ejecuta ./roam.sh connect en la carpeta del conector. Usa el código en diez minutos. Sustituirá al perfil anterior.",
++  "37df8413b7ba695f": "Comprueba el servicio con ./roam.sh status y vuelve a conectarte.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Probar conexión para identificarla",
++  "590a85db88b4f958": "Acepta solo si el diálogo del sistema muestra la misma huella.",
++  "0c86f5c8f6fdd23e": "Conectar este dispositivo",
++  "210ec0582cb8ed13": "Autoriza a este perfil a gestionar conexiones y buscar en los grafos permitidos.",
++  "8532a77f17e9da55": "Roam Cloud · Las búsquedas se envían a los servidores de Roam. Roam puede estar cerrado.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Las búsquedas de este grafo se quedan en este equipo. Mantenlo abierto y desbloqueado.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Conectar este dispositivo",
++  "c4018a2d94ce5905": "Token de API",
++  "cab0190cdb1719fb": "Todos los grafos habilitados reciben los términos de búsqueda. T3 conserva las citas en cola y enviadas."
+ }
+diff --git c/apps/web/src/i18n/translations/fr.json w/apps/web/src/i18n/translations/fr.json
+index 5504273f53a610e557d265229ab79645685a9505..100eee35666f691faab15fb1ad01b5280a764135 100644
+--- c/apps/web/src/i18n/translations/fr.json
++++ w/apps/web/src/i18n/translations/fr.json
+@@ -23879,5 +23879,75 @@
+   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
+   "d474542c17ada902": "Ajouter un remplacement",
+   "8077d6efcae6cf94": "Chargement des tickets",
+-  "cd87cdd348f8dc82": "Impossible de charger les tickets"
++  "cd87cdd348f8dc82": "Impossible de charger les tickets",
++  "61f35d16d45a6822": "Connecter Roam",
++  "207351cabe949ecf": "Code d’association à usage unique",
++  "e8e722cd49228cc3": "Roam est indisponible. Vérifiez le connecteur.",
++  "a63558efad22811a": "Les références Roam nécessitent la discussion principale. Retirez-les pour envoyer un message annexe.",
++  "e7dd729c46424088": "Ouvrir dans Roam",
++  "8b568b25565e32a9": "Copier la référence",
++  "3975dc1fe8960d84": "Copier le texte",
++  "d29455430c01ef40": "Pages Roam",
++  "268d924d6f673d4c": "Blocs Roam",
++  "8e64db450d54430a": "Échec de la copie",
++  "8a786d7b8908e129": "Saisissez au moins deux caractères pour chercher dans Roam.",
++  "f5c683d7504a3acc": "Aucun résultat dans Roam.",
++  "e98121445618e6f1": "Version actuelle dans Roam",
++  "02462f2e83d5870d": "Impossible de joindre les sources Roam. Vérifiez vos graphes et votre connexion, utilisez un seul modèle Codex ou Claude, ou retirez les références.",
++  "8c22e90a532de5c5": "Le message dépasse la limite de contexte. Retirez quelques références et réessayez.",
++  "41b9b385d3cdee79": "Choisir une source Roam",
++  "298ff7a5cf4e2568": "Indisponible",
++  "35e6a88e0fa5477d": "Aucun résultat dans Roam.",
++  "1942f482a587bad0": "Les connexions ont changé. Reconnectez-vous et réessayez.",
++  "13ed346455c0865b": "Déverrouillez le trousseau ou vérifiez la clé enregistrée.",
++  "400c5a1306eaadd5": "Limite de requêtes atteinte. Réessayez plus tard.",
++  "731f6c7b3362290f": "Graphe déjà ajouté.",
++  "5b5562ed01feac3c": "Roam a refusé l’accès. Vérifiez le nom du graphe et la clé.",
++  "46f4edcc4c84877c": "Vérifiez le nom du graphe et la clé API.",
++  "45bf8560254debf8": "Ajouter un graphe",
++  "aeb26bf6fcbadb8b": "Remplacer la clé",
++  "795f6b613f378165": "Supprimer",
++  "2e7dd9450e48e329": "Oublier cet appareil",
++  "fe18a0686d106b06": "Accès des projets",
++  "fa7e98bb778bc82e": "Accès en lecture vérifié",
++  "0e357d82616da075": "Le texte des blocs et les titres des pages cités sont envoyés au modèle et peuvent rester dans l’historique.",
++  "3ffb0aa93e2fe522": "Aucun graphe connecté",
++  "207d667d9366680c": "Aucun projet sélectionné",
++  "9f1243b9b76c55ff": "Nettoyage du trousseau en attente",
++  "8e9942087cc649d5": "Tous les projets locaux par défaut",
++  "96991702a832147c": "Tous les projets locaux",
++  "dfd684d60f9223dd": "Tous les projets locaux sauf",
++  "1ddbbd18f7725f62": "Utilisez une clé en lecture seule. Les futurs projets locaux sont inclus par défaut.",
++  "b205a79bcaa8acb1": "Utilisez une clé en lecture seule. L’accès des projets reste inchangé.",
++  "45a3aea5baf5fa71": "Les futurs projets sont inclus par défaut. Décochez les projets à exclure. Désactivez cette option pour supprimer les accès locaux et sélectionner les projets un par un.",
++  "ab3b5821f7c49de0": "Supprime l’accès local. Révoquez la clé séparément dans Roam.",
++  "1ce3aa2f43b11d84": "Les clés enregistrées et l’historique seront conservés.",
++  "c404674ac931b4cd": "Connexion…",
++  "2a55fa32c3095a2a": "Nom du graphe",
++  "c7db973da64b6215": "Aucun projet sélectionné",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Réessayez ou utilisez un code d’association pour remplacer le profil associé.",
++  "f1923a55bcc9f460": "Saisissez le code à usage unique. Les jetons se saisissent dans Ajouter un graphe.",
++  "c677367445992b5d": "Code incorrect ou expiré. Relancez ./roam.sh connect.",
++  "4a886efc6443b1bd": "Connexion annulée.",
++  "ef79f211cdaeb30b": "Impossible d’enregistrer ce profil. Vérifiez le stockage local.",
++  "b589c17b3934e45c": "Vérifiez les mises à jour de Roam Desktop et du connecteur.",
++  "ce96594ab4c649e3": "Ouvrez Roam Desktop et déverrouillez le graphe sur cet ordinateur.",
++  "9f666bd1f19164ca": "Vérifiez le port dans ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Vérifiez le nom du graphe et créez un jeton Desktop sur cet ordinateur.",
++  "cb329e3cab6fcba8": "La recherche requiert un accès en lecture. Les jetons limités à l’ajout ne le permettent pas.",
++  "b6320ee50cdedc13": "Saisissez le jeton complet du graphe. Les codes d’association servent à connecter cet appareil.",
++  "2bcd89aa60e9288b": "Lancez ./roam.sh connect dans le dossier du connecteur. Utilisez le code sous dix minutes. Le profil précédent sera remplacé.",
++  "37df8413b7ba695f": "Vérifiez le service avec ./roam.sh status, puis reconnectez-vous.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Tester la connexion pour l’identifier",
++  "590a85db88b4f958": "Autorisez uniquement si la boîte de dialogue système affiche la même empreinte.",
++  "0c86f5c8f6fdd23e": "Connecter cet appareil",
++  "210ec0582cb8ed13": "Autorisez ce profil à gérer les connexions et à rechercher dans les graphes autorisés.",
++  "8532a77f17e9da55": "Roam Cloud · Les recherches sont envoyées aux serveurs de Roam. Roam peut rester fermé.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Les recherches dans ce graphe restent sur cet ordinateur. Gardez-le ouvert et déverrouillé.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Connecter cet appareil",
++  "c4018a2d94ce5905": "Jeton d’API",
++  "cab0190cdb1719fb": "Tous les graphes activés reçoivent les termes recherchés. T3 conserve les citations en attente et envoyées."
+ }
+diff --git c/apps/web/src/i18n/translations/ja.json w/apps/web/src/i18n/translations/ja.json
+index a08eeeb925229e650be8c1116b763a2bbcbc9a30..80eb5b462afd36bb76a40d876e3fd63f17a1cd3a 100644
+--- c/apps/web/src/i18n/translations/ja.json
++++ w/apps/web/src/i18n/translations/ja.json
+@@ -22696,5 +22696,75 @@
+   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
+   "d474542c17ada902": "上書きを追加",
+   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
+-  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした"
++  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
++  "61f35d16d45a6822": "Roam に接続",
++  "207351cabe949ecf": "使い捨てペアリングコード",
++  "e8e722cd49228cc3": "Roam を利用できません。コネクターを確認してください。",
++  "a63558efad22811a": "Roam の参照はメインチャットで使用できます。サイドチャットに送るには参照を削除してください。",
++  "e7dd729c46424088": "Roam で開く",
++  "8b568b25565e32a9": "参照をコピー",
++  "3975dc1fe8960d84": "テキストをコピー",
++  "d29455430c01ef40": "Roam のページ",
++  "268d924d6f673d4c": "Roam のブロック",
++  "8e64db450d54430a": "コピーできませんでした",
++  "8a786d7b8908e129": "Roam を検索するには 2 文字以上入力してください。",
++  "f5c683d7504a3acc": "Roam に該当する項目はありません。",
++  "e98121445618e6f1": "Roam の現在の内容",
++  "02462f2e83d5870d": "Roam の資料を添付できませんでした。グラフと接続を確認し、Codex または Claude のモデルを 1 つ選択するか、参照を削除してください。",
++  "8c22e90a532de5c5": "メッセージがコンテキストの上限を超えています。参照を減らして再試行してください。",
++  "41b9b385d3cdee79": "Roam の参照元を選択",
++  "298ff7a5cf4e2568": "利用不可",
++  "35e6a88e0fa5477d": "Roam に該当する項目はありません。",
++  "1942f482a587bad0": "接続が変更されました。再接続してお試しください。",
++  "13ed346455c0865b": "キーリングのロックを解除するか、保存したキーを確認してください。",
++  "400c5a1306eaadd5": "リクエストの上限に達しました。後でもう一度お試しください。",
++  "731f6c7b3362290f": "追加済みのグラフです。",
++  "5b5562ed01feac3c": "Roam がアクセスを拒否しました。グラフ名とキーを確認してください。",
++  "46f4edcc4c84877c": "グラフ名と API キーを確認してください。",
++  "45bf8560254debf8": "グラフを追加",
++  "aeb26bf6fcbadb8b": "キーを変更",
++  "795f6b613f378165": "削除",
++  "2e7dd9450e48e329": "このデバイスを解除",
++  "fe18a0686d106b06": "プロジェクトのアクセス権",
++  "fa7e98bb778bc82e": "読み取りアクセスを確認済み",
++  "0e357d82616da075": "引用したブロックのテキストとページのタイトルはモデルに送信され、チャット履歴に残る場合があります。",
++  "3ffb0aa93e2fe522": "接続中のグラフはありません",
++  "207d667d9366680c": "プロジェクト未選択",
++  "9f1243b9b76c55ff": "キーリングの整理待ち",
++  "8e9942087cc649d5": "既定ですべてのローカルプロジェクトを許可",
++  "96991702a832147c": "すべてのローカルプロジェクト",
++  "dfd684d60f9223dd": "次を除くすべてのローカルプロジェクト：",
++  "1ddbbd18f7725f62": "読み取り専用キーを使用してください。既定では今後作成するローカルプロジェクトも含まれます。",
++  "b205a79bcaa8acb1": "読み取り専用キーを使用してください。プロジェクトのアクセス権は変わりません。",
++  "45a3aea5baf5fa71": "既定では今後作成するプロジェクトも含まれます。除外するプロジェクトのチェックを外してください。既定の設定をオフにすると、ローカルのアクセス権をリセットしてプロジェクトを個別に選択できます。",
++  "ab3b5821f7c49de0": "ローカルアクセスを削除します。キーは Roam で別途失効させてください。",
++  "1ce3aa2f43b11d84": "保存済みのキーとチャット履歴は残ります。",
++  "c404674ac931b4cd": "接続しています…",
++  "2a55fa32c3095a2a": "グラフ名",
++  "c7db973da64b6215": "プロジェクト未選択",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "再試行するか、ペアリングコードで登録済みのプロファイルを置き換えてください。",
++  "f1923a55bcc9f460": "ワンタイムコードを入力してください。トークンは「グラフを追加」で入力します。",
++  "c677367445992b5d": "コードが無効か期限切れです。もう一度 ./roam.sh connect を実行してください。",
++  "4a886efc6443b1bd": "接続をキャンセルしました。",
++  "ef79f211cdaeb30b": "プロファイルを保存できません。ローカルストレージを確認してください。",
++  "b589c17b3934e45c": "Roam Desktop とコネクターの更新を確認してください。",
++  "ce96594ab4c649e3": "このコンピューターで Roam Desktop を開き、グラフのロックを解除してください。",
++  "9f666bd1f19164ca": "~/.roam-local-api.json のポートを確認してください。",
++  "38ea333dbad99732": "グラフ名を確認し、このコンピューターで Desktop トークンを作成してください。",
++  "cb329e3cab6fcba8": "検索には読み取り権限が必要です。追記専用トークンでは検索できません。",
++  "b6320ee50cdedc13": "グラフトークンをすべて入力してください。ペアリングコードはデバイスの接続用です。",
++  "2bcd89aa60e9288b": "コネクターのフォルダーで ./roam.sh connect を実行し、10 分以内にコードを使用してください。以前のプロファイルは置き換えられます。",
++  "37df8413b7ba695f": "./roam.sh status でヘルパーを確認し、再接続してください。",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "接続をテストして種類を確認",
++  "590a85db88b4f958": "システムダイアログのフィンガープリントが一致する場合のみ許可してください。",
++  "0c86f5c8f6fdd23e": "このデバイスを接続",
++  "210ec0582cb8ed13": "このプロファイルに接続の管理と許可されたグラフの検索を許可します。",
++  "8532a77f17e9da55": "Roam Cloud · 検索語は Roam のサーバーに送信されます。Roam は閉じたままで構いません。",
++  "28f97a7c0daf7ee6": "Roam Desktop · このグラフの検索はこのコンピューター内で行われます。グラフを開いてロックを解除しておいてください。",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "このデバイスを接続",
++  "c4018a2d94ce5905": "API トークン",
++  "cab0190cdb1719fb": "有効な全グラフに検索語が送られます。T3 は送信待ちと送信済みの引用を保存します。"
+ }
+diff --git c/apps/web/src/i18n/translations/ko.json w/apps/web/src/i18n/translations/ko.json
+index 34ab96a585237aa814ea84beb6b5eca5be9319f1..057501c0a26fea6a84becc161da3d0af7b04ec70 100644
+--- c/apps/web/src/i18n/translations/ko.json
++++ w/apps/web/src/i18n/translations/ko.json
+@@ -22517,5 +22517,75 @@
+   "1c62629150f90c20": "이 소유자의 모든 저장소",
+   "d474542c17ada902": "재정의 추가",
+   "8077d6efcae6cf94": "이슈 목록 불러오는 중",
+-  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다"
++  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다",
++  "61f35d16d45a6822": "Roam 연결",
++  "207351cabe949ecf": "일회용 페어링 코드",
++  "e8e722cd49228cc3": "Roam을 사용할 수 없습니다. 커넥터를 확인하세요.",
++  "a63558efad22811a": "Roam 참조는 기본 채팅에서 사용할 수 있습니다. 사이드 채팅에 보내려면 참조를 삭제하세요.",
++  "e7dd729c46424088": "Roam에서 열기",
++  "8b568b25565e32a9": "참조 복사",
++  "3975dc1fe8960d84": "텍스트 복사",
++  "d29455430c01ef40": "Roam 페이지",
++  "268d924d6f673d4c": "Roam 블록",
++  "8e64db450d54430a": "복사 실패",
++  "8a786d7b8908e129": "Roam을 검색하려면 두 글자 이상 입력하세요.",
++  "f5c683d7504a3acc": "Roam 검색 결과가 없습니다.",
++  "e98121445618e6f1": "Roam의 현재 내용",
++  "02462f2e83d5870d": "Roam 자료를 첨부하지 못했습니다. 그래프와 연결을 확인하고 Codex 또는 Claude 모델 하나를 선택하거나 참조를 삭제하세요.",
++  "8c22e90a532de5c5": "메시지가 컨텍스트 한도를 초과합니다. 참조를 일부 삭제하고 다시 시도하세요.",
++  "41b9b385d3cdee79": "Roam 출처 선택",
++  "298ff7a5cf4e2568": "사용할 수 없음",
++  "35e6a88e0fa5477d": "Roam 검색 결과가 없습니다.",
++  "1942f482a587bad0": "연결이 변경되었습니다. 다시 연결하고 시도하세요.",
++  "13ed346455c0865b": "키링을 잠금 해제하거나 저장된 키를 확인하세요.",
++  "400c5a1306eaadd5": "요청 제한에 도달했습니다. 나중에 다시 시도하세요.",
++  "731f6c7b3362290f": "이미 추가한 그래프입니다.",
++  "5b5562ed01feac3c": "Roam이 접근을 거부했습니다. 그래프 이름과 키를 확인하세요.",
++  "46f4edcc4c84877c": "그래프 이름과 API 키를 확인하세요.",
++  "45bf8560254debf8": "그래프 추가",
++  "aeb26bf6fcbadb8b": "키 교체",
++  "795f6b613f378165": "제거",
++  "2e7dd9450e48e329": "이 기기 잊기",
++  "fe18a0686d106b06": "프로젝트 접근 권한",
++  "fa7e98bb778bc82e": "읽기 권한 확인됨",
++  "0e357d82616da075": "인용한 블록 텍스트와 페이지 제목은 모델에 전송되며 채팅 기록에 남을 수 있습니다.",
++  "3ffb0aa93e2fe522": "연결된 그래프 없음",
++  "207d667d9366680c": "선택한 프로젝트 없음",
++  "9f1243b9b76c55ff": "키링 정리 대기 중",
++  "8e9942087cc649d5": "기본적으로 모든 로컬 프로젝트 허용",
++  "96991702a832147c": "모든 로컬 프로젝트",
++  "dfd684d60f9223dd": "다음을 제외한 모든 로컬 프로젝트",
++  "1ddbbd18f7725f62": "읽기 전용 키를 사용하세요. 기본적으로 새로 만드는 로컬 프로젝트도 포함됩니다.",
++  "b205a79bcaa8acb1": "읽기 전용 키를 사용하세요. 프로젝트 접근 권한은 그대로 유지됩니다.",
++  "45a3aea5baf5fa71": "기본적으로 새 프로젝트도 포함됩니다. 제외할 프로젝트는 선택을 해제하세요. 기본 설정을 끄면 로컬 접근 권한이 초기화되며 프로젝트를 개별적으로 선택할 수 있습니다.",
++  "ab3b5821f7c49de0": "로컬 접근 권한을 제거합니다. 키는 Roam에서 별도로 취소하세요.",
++  "1ce3aa2f43b11d84": "저장된 키와 채팅 기록은 유지됩니다.",
++  "c404674ac931b4cd": "연결하는 중…",
++  "2a55fa32c3095a2a": "그래프 이름",
++  "c7db973da64b6215": "선택한 프로젝트 없음",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "다시 시도하거나 페어링 코드로 연결된 프로필을 교체하세요.",
++  "f1923a55bcc9f460": "일회용 코드를 입력하세요. 토큰은 그래프 추가에서 입력합니다.",
++  "c677367445992b5d": "코드가 잘못되었거나 만료되었습니다. ./roam.sh connect를 다시 실행하세요.",
++  "4a886efc6443b1bd": "연결이 취소되었습니다.",
++  "ef79f211cdaeb30b": "프로필을 저장할 수 없습니다. 로컬 저장소를 확인하세요.",
++  "b589c17b3934e45c": "Roam Desktop과 커넥터의 업데이트를 확인하세요.",
++  "ce96594ab4c649e3": "이 컴퓨터에서 Roam Desktop을 열고 그래프 잠금을 해제하세요.",
++  "9f666bd1f19164ca": "~/.roam-local-api.json에서 포트를 확인하세요.",
++  "38ea333dbad99732": "그래프 이름을 확인하고 이 컴퓨터에서 Desktop 토큰을 만드세요.",
++  "cb329e3cab6fcba8": "검색에는 읽기 권한이 필요합니다. 추가 전용 토큰으로는 검색할 수 없습니다.",
++  "b6320ee50cdedc13": "전체 그래프 토큰을 입력하세요. 페어링 코드는 기기 연결용입니다.",
++  "2bcd89aa60e9288b": "커넥터 폴더에서 ./roam.sh connect를 실행하세요. 10분 안에 코드를 사용하면 이전 프로필이 교체됩니다.",
++  "37df8413b7ba695f": "./roam.sh status로 도우미를 확인하고 다시 연결하세요.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "연결을 테스트하여 유형 확인",
++  "590a85db88b4f958": "시스템 대화 상자에 같은 지문이 표시될 때만 허용하세요.",
++  "0c86f5c8f6fdd23e": "이 기기 연결",
++  "210ec0582cb8ed13": "이 프로필이 연결을 관리하고 허용된 그래프를 검색하도록 승인하세요.",
++  "8532a77f17e9da55": "Roam Cloud · 검색어가 Roam 서버로 전송됩니다. Roam을 닫아도 됩니다.",
++  "28f97a7c0daf7ee6": "Roam Desktop · 이 그래프는 이 컴퓨터에서만 검색합니다. 그래프를 열고 잠금을 해제해 두세요.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "이 기기 연결",
++  "c4018a2d94ce5905": "API 토큰",
++  "cab0190cdb1719fb": "활성화된 모든 그래프에 검색어가 전송됩니다. T3는 대기 중이거나 전송된 인용을 보관합니다."
+ }
+diff --git c/apps/web/src/i18n/translations/pl.json w/apps/web/src/i18n/translations/pl.json
+index f48386937d75fa43fa6a3401d9f955208ea2d8a2..36c881978948e12d2d00b630096673e61e23ccc3 100644
+--- c/apps/web/src/i18n/translations/pl.json
++++ w/apps/web/src/i18n/translations/pl.json
+@@ -25476,5 +25476,75 @@
+   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
+   "d474542c17ada902": "Dodaj nadpisanie",
+   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+-  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
++  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
++  "61f35d16d45a6822": "Połącz z Roam",
++  "207351cabe949ecf": "Jednorazowy kod parowania",
++  "e8e722cd49228cc3": "Roam jest niedostępny. Sprawdź łącznik.",
++  "a63558efad22811a": "Odwołania do Roam wymagają czatu głównego. Usuń je, aby wysłać wiadomość poboczną.",
++  "e7dd729c46424088": "Otwórz w Roam",
++  "8b568b25565e32a9": "Kopiuj odwołanie",
++  "3975dc1fe8960d84": "Kopiuj tekst",
++  "d29455430c01ef40": "Strony Roam",
++  "268d924d6f673d4c": "Bloki Roam",
++  "8e64db450d54430a": "Kopiowanie nie powiodło się",
++  "8a786d7b8908e129": "Wpisz co najmniej dwa znaki, aby wyszukać w Roam.",
++  "f5c683d7504a3acc": "Brak wyników w Roam.",
++  "e98121445618e6f1": "Aktualna treść w Roam",
++  "02462f2e83d5870d": "Nie udało się dołączyć źródeł z Roam. Sprawdź grafy i połączenie, wybierz jeden model Codex lub Claude albo usuń odwołania.",
++  "8c22e90a532de5c5": "Wiadomość przekracza limit kontekstu. Usuń część odwołań i spróbuj ponownie.",
++  "41b9b385d3cdee79": "Wybierz źródło Roam",
++  "298ff7a5cf4e2568": "Niedostępne",
++  "35e6a88e0fa5477d": "Brak wyników w Roam.",
++  "1942f482a587bad0": "Połączenia uległy zmianie. Połącz ponownie i spróbuj jeszcze raz.",
++  "13ed346455c0865b": "Odblokuj pęk kluczy lub sprawdź zapisany klucz.",
++  "400c5a1306eaadd5": "Osiągnięto limit zapytań. Spróbuj później.",
++  "731f6c7b3362290f": "Graf został już dodany.",
++  "5b5562ed01feac3c": "Roam odmówił dostępu. Sprawdź nazwę grafu i klucz.",
++  "46f4edcc4c84877c": "Sprawdź nazwę grafu i klucz API.",
++  "45bf8560254debf8": "Dodaj graf",
++  "aeb26bf6fcbadb8b": "Zastąp klucz",
++  "795f6b613f378165": "Usuń",
++  "2e7dd9450e48e329": "Zapomnij to urządzenie",
++  "fe18a0686d106b06": "Dostęp projektów",
++  "fa7e98bb778bc82e": "Potwierdzono dostęp do odczytu",
++  "0e357d82616da075": "Tekst cytowanych bloków i tytuły stron są wysyłane do modelu i mogą pozostać w historii czatu.",
++  "3ffb0aa93e2fe522": "Brak połączonych grafów",
++  "207d667d9366680c": "Nie wybrano projektów",
++  "9f1243b9b76c55ff": "Oczekiwanie na wyczyszczenie pęku kluczy",
++  "8e9942087cc649d5": "Domyślnie wszystkie projekty lokalne",
++  "96991702a832147c": "Wszystkie projekty lokalne",
++  "dfd684d60f9223dd": "Wszystkie projekty lokalne z wyjątkiem",
++  "1ddbbd18f7725f62": "Użyj klucza tylko do odczytu. Domyślnie uwzględniane są również przyszłe projekty lokalne.",
++  "b205a79bcaa8acb1": "Użyj klucza tylko do odczytu. Dostęp projektów pozostanie bez zmian.",
++  "45a3aea5baf5fa71": "Domyślnie uwzględniane są również przyszłe projekty. Odznacz projekty, aby je wykluczyć. Wyłącz tę opcję, aby usunąć lokalne uprawnienia i wybrać projekty pojedynczo.",
++  "ab3b5821f7c49de0": "Usuwa dostęp lokalny. Unieważnij klucz osobno w Roam.",
++  "1ce3aa2f43b11d84": "Zapisane klucze i historia czatu pozostaną.",
++  "c404674ac931b4cd": "Łączenie…",
++  "2a55fa32c3095a2a": "Nazwa grafu",
++  "c7db973da64b6215": "Nie wybrano projektów",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Spróbuj ponownie lub użyj kodu parowania, aby zastąpić sparowany profil.",
++  "f1923a55bcc9f460": "Wpisz kod jednorazowy. Tokeny podaje się w opcji Dodaj graf.",
++  "c677367445992b5d": "Kod jest błędny lub wygasł. Uruchom ponownie ./roam.sh connect.",
++  "4a886efc6443b1bd": "Anulowano połączenie.",
++  "ef79f211cdaeb30b": "Nie można zapisać profilu. Sprawdź pamięć lokalną.",
++  "b589c17b3934e45c": "Sprawdź aktualizacje Roam Desktop i łącznika.",
++  "ce96594ab4c649e3": "Otwórz Roam Desktop i odblokuj graf na tym komputerze.",
++  "9f666bd1f19164ca": "Sprawdź port w ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Sprawdź nazwę grafu i utwórz token Desktop na tym komputerze.",
++  "cb329e3cab6fcba8": "Wyszukiwanie wymaga odczytu. Tokeny tylko do dopisywania go nie umożliwiają.",
++  "b6320ee50cdedc13": "Wpisz pełny token grafu. Kody parowania służą do łączenia urządzenia.",
++  "2bcd89aa60e9288b": "Uruchom ./roam.sh connect w folderze łącznika. Użyj kodu w ciągu dziesięciu minut. Poprzedni profil zostanie zastąpiony.",
++  "37df8413b7ba695f": "Sprawdź usługę poleceniem ./roam.sh status i połącz się ponownie.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Sprawdź połączenie, aby ustalić typ",
++  "590a85db88b4f958": "Zezwól tylko wtedy, gdy okno systemowe pokazuje ten sam odcisk.",
++  "0c86f5c8f6fdd23e": "Połącz to urządzenie",
++  "210ec0582cb8ed13": "Zezwól temu profilowi zarządzać połączeniami i przeszukiwać dozwolone grafy.",
++  "8532a77f17e9da55": "Roam Cloud · Zapytania trafiają na serwery Roam. Aplikacja może być zamknięta.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Wyszukiwanie w tym grafie odbywa się na tym komputerze. Graf musi być otwarty i odblokowany.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Połącz to urządzenie",
++  "c4018a2d94ce5905": "Token API",
++  "cab0190cdb1719fb": "Wszystkie włączone grafy otrzymują wyszukiwane słowa. T3 zachowuje cytaty w kolejce i wysłanych wiadomościach."
+ }
+diff --git c/apps/web/src/i18n/translations/pt-BR.json w/apps/web/src/i18n/translations/pt-BR.json
+index 32341508aa320ef068b6a7e8a992d1f9412c8eb3..345b271b8ff480883ad19f0d6ca3ec14497655c2 100644
+--- c/apps/web/src/i18n/translations/pt-BR.json
++++ w/apps/web/src/i18n/translations/pt-BR.json
+@@ -23780,5 +23780,75 @@
+   "1c62629150f90c20": "Todos os repositórios deste proprietário",
+   "d474542c17ada902": "Adicionar substituição",
+   "8077d6efcae6cf94": "Carregando issues",
+-  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
++  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
++  "61f35d16d45a6822": "Conectar ao Roam",
++  "207351cabe949ecf": "Código de pareamento de uso único",
++  "e8e722cd49228cc3": "O Roam está indisponível. Verifique o conector.",
++  "a63558efad22811a": "As referências do Roam exigem o chat principal. Remova-as para enviar uma mensagem lateral.",
++  "e7dd729c46424088": "Abrir no Roam",
++  "8b568b25565e32a9": "Copiar referência",
++  "3975dc1fe8960d84": "Copiar texto",
++  "d29455430c01ef40": "Páginas do Roam",
++  "268d924d6f673d4c": "Blocos do Roam",
++  "8e64db450d54430a": "Falha ao copiar",
++  "8a786d7b8908e129": "Digite pelo menos dois caracteres para pesquisar no Roam.",
++  "f5c683d7504a3acc": "Nenhum resultado no Roam.",
++  "e98121445618e6f1": "Atual no Roam",
++  "02462f2e83d5870d": "Não foi possível anexar as fontes do Roam. Verifique os grafos e a conexão, use um único modelo Codex ou Claude ou remova as referências.",
++  "8c22e90a532de5c5": "A mensagem excede o limite de contexto. Remova algumas referências e tente novamente.",
++  "41b9b385d3cdee79": "Escolher uma fonte do Roam",
++  "298ff7a5cf4e2568": "Indisponível",
++  "35e6a88e0fa5477d": "Nenhum resultado no Roam.",
++  "1942f482a587bad0": "As conexões mudaram. Reconecte e tente novamente.",
++  "13ed346455c0865b": "Desbloqueie o chaveiro ou verifique a chave salva.",
++  "400c5a1306eaadd5": "Limite de solicitações atingido. Tente mais tarde.",
++  "731f6c7b3362290f": "Grafo já adicionado.",
++  "5b5562ed01feac3c": "O Roam negou o acesso. Verifique o nome do grafo e a chave.",
++  "46f4edcc4c84877c": "Verifique o nome do grafo e a chave da API.",
++  "45bf8560254debf8": "Adicionar grafo",
++  "aeb26bf6fcbadb8b": "Substituir chave",
++  "795f6b613f378165": "Remover",
++  "2e7dd9450e48e329": "Esquecer este dispositivo",
++  "fe18a0686d106b06": "Acesso dos projetos",
++  "fa7e98bb778bc82e": "Acesso de leitura verificado",
++  "0e357d82616da075": "O texto dos blocos e os títulos das páginas citadas são enviados ao modelo e podem ficar no histórico.",
++  "3ffb0aa93e2fe522": "Nenhum grafo conectado",
++  "207d667d9366680c": "Nenhum projeto selecionado",
++  "9f1243b9b76c55ff": "Limpeza do chaveiro pendente",
++  "8e9942087cc649d5": "Todos os projetos locais por padrão",
++  "96991702a832147c": "Todos os projetos locais",
++  "dfd684d60f9223dd": "Todos os projetos locais exceto",
++  "1ddbbd18f7725f62": "Use uma chave somente leitura. Os futuros projetos locais são incluídos por padrão.",
++  "b205a79bcaa8acb1": "Use uma chave somente leitura. O acesso dos projetos permanece o mesmo.",
++  "45a3aea5baf5fa71": "Os projetos futuros são incluídos por padrão. Desmarque os projetos que deseja excluir. Desative a opção padrão para remover o acesso local e selecionar projetos individualmente.",
++  "ab3b5821f7c49de0": "Remove o acesso local. Revogue a chave no Roam separadamente.",
++  "1ce3aa2f43b11d84": "As chaves salvas e o histórico do chat serão mantidos.",
++  "c404674ac931b4cd": "Conectando…",
++  "2a55fa32c3095a2a": "Nome do grafo",
++  "c7db973da64b6215": "Nenhum projeto selecionado",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Tente novamente ou use um código de pareamento para substituir o perfil pareado.",
++  "f1923a55bcc9f460": "Digite o código de uso único. Insira os tokens em Adicionar grafo.",
++  "c677367445992b5d": "Código inválido ou expirado. Execute ./roam.sh connect novamente.",
++  "4a886efc6443b1bd": "Conexão cancelada.",
++  "ef79f211cdaeb30b": "Não foi possível salvar o perfil. Confira o armazenamento local.",
++  "b589c17b3934e45c": "Procure atualizações do Roam Desktop e do conector.",
++  "ce96594ab4c649e3": "Abra o Roam Desktop e desbloqueie o grafo neste computador.",
++  "9f666bd1f19164ca": "Confira a porta em ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Confira o nome do grafo e crie um token Desktop neste computador.",
++  "cb329e3cab6fcba8": "A pesquisa exige acesso de leitura. Tokens que só permitem adicionar dados não podem pesquisar.",
++  "b6320ee50cdedc13": "Digite o token completo do grafo. Os códigos de pareamento servem para conectar este dispositivo.",
++  "2bcd89aa60e9288b": "Execute ./roam.sh connect na pasta do conector. Use o código em até dez minutos. O perfil anterior será substituído.",
++  "37df8413b7ba695f": "Verifique o serviço com ./roam.sh status e reconecte.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Testar conexão para identificar",
++  "590a85db88b4f958": "Permita apenas se a janela do sistema mostrar a mesma impressão digital.",
++  "0c86f5c8f6fdd23e": "Conectar este dispositivo",
++  "210ec0582cb8ed13": "Autorize este perfil a gerenciar conexões e pesquisar nos grafos permitidos.",
++  "8532a77f17e9da55": "Roam Cloud · As pesquisas vão para os servidores do Roam. O Roam pode ficar fechado.",
++  "28f97a7c0daf7ee6": "Roam Desktop · As pesquisas deste grafo ficam neste computador. Mantenha o grafo aberto e desbloqueado.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Conectar este dispositivo",
++  "c4018a2d94ce5905": "Token de API",
++  "cab0190cdb1719fb": "Todos os grafos habilitados recebem os termos de pesquisa. O T3 mantém as citações enviadas e na fila."
+ }
+diff --git c/apps/web/src/i18n/translations/ru.json w/apps/web/src/i18n/translations/ru.json
+index 2461c8bad2c31fbc63684a5c576e74001a4d6211..3d84680c60703f3ba8787773d06768c2e492efff 100644
+--- c/apps/web/src/i18n/translations/ru.json
++++ w/apps/web/src/i18n/translations/ru.json
+@@ -25316,5 +25316,75 @@
+   "1c62629150f90c20": "Все репозитории этого владельца",
+   "d474542c17ada902": "Добавить переопределение",
+   "8077d6efcae6cf94": "Загрузка issues",
+-  "cd87cdd348f8dc82": "Не удалось загрузить issues"
++  "cd87cdd348f8dc82": "Не удалось загрузить issues",
++  "61f35d16d45a6822": "Подключить Roam",
++  "207351cabe949ecf": "Одноразовый код сопряжения",
++  "e8e722cd49228cc3": "Roam недоступен. Проверьте коннектор.",
++  "a63558efad22811a": "Ссылки Roam работают в основном чате. Удалите их для отправки в боковой чат.",
++  "e7dd729c46424088": "Открыть в Roam",
++  "8b568b25565e32a9": "Копировать ссылку",
++  "3975dc1fe8960d84": "Копировать текст",
++  "d29455430c01ef40": "Страницы Roam",
++  "268d924d6f673d4c": "Блоки Roam",
++  "8e64db450d54430a": "Не удалось скопировать",
++  "8a786d7b8908e129": "Введите хотя бы два символа для поиска в Roam.",
++  "f5c683d7504a3acc": "В Roam ничего не найдено.",
++  "e98121445618e6f1": "Сейчас в Roam",
++  "02462f2e83d5870d": "Не удалось прикрепить источники Roam. Проверьте графы и подключение, выберите одну модель Codex или Claude либо удалите ссылки.",
++  "8c22e90a532de5c5": "Сообщение превышает лимит контекста. Удалите часть ссылок и повторите попытку.",
++  "41b9b385d3cdee79": "Выберите источник Roam",
++  "298ff7a5cf4e2568": "Недоступен",
++  "35e6a88e0fa5477d": "В Roam ничего не найдено.",
++  "1942f482a587bad0": "Подключения изменились. Подключитесь заново и повторите попытку.",
++  "13ed346455c0865b": "Разблокируйте связку ключей или проверьте сохранённый ключ.",
++  "400c5a1306eaadd5": "Превышен лимит запросов. Повторите попытку позже.",
++  "731f6c7b3362290f": "Граф уже добавлен.",
++  "5b5562ed01feac3c": "Roam отклонил доступ. Проверьте название графа и ключ.",
++  "46f4edcc4c84877c": "Проверьте название графа и ключ API.",
++  "45bf8560254debf8": "Добавить граф",
++  "aeb26bf6fcbadb8b": "Заменить ключ",
++  "795f6b613f378165": "Удалить",
++  "2e7dd9450e48e329": "Забыть это устройство",
++  "fe18a0686d106b06": "Доступ проектов",
++  "fa7e98bb778bc82e": "Доступ на чтение подтверждён",
++  "0e357d82616da075": "Текст цитируемых блоков и заголовки страниц отправляются модели и могут остаться в истории чата.",
++  "3ffb0aa93e2fe522": "Нет подключённых графов",
++  "207d667d9366680c": "Проекты не выбраны",
++  "9f1243b9b76c55ff": "Ожидается очистка связки ключей",
++  "8e9942087cc649d5": "По умолчанию все локальные проекты",
++  "96991702a832147c": "Все локальные проекты",
++  "dfd684d60f9223dd": "Все локальные проекты, кроме",
++  "1ddbbd18f7725f62": "Используйте ключ только для чтения. По умолчанию будут включены и будущие локальные проекты.",
++  "b205a79bcaa8acb1": "Используйте ключ только для чтения. Права доступа проектов не изменятся.",
++  "45a3aea5baf5fa71": "По умолчанию включены и будущие проекты. Снимите флажки с проектов, которые нужно исключить. Отключите эту настройку, чтобы сбросить локальный доступ и выбрать проекты по отдельности.",
++  "ab3b5821f7c49de0": "Удаляет локальный доступ. Отзовите ключ отдельно в Roam.",
++  "1ce3aa2f43b11d84": "Сохранённые ключи и история чата останутся.",
++  "c404674ac931b4cd": "Подключение…",
++  "2a55fa32c3095a2a": "Название графа",
++  "c7db973da64b6215": "Проекты не выбраны",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Повторите попытку или используйте код сопряжения для замены связанного профиля.",
++  "f1923a55bcc9f460": "Введите одноразовый код. Токен вводится при добавлении графа.",
++  "c677367445992b5d": "Код неверен или истёк. Снова выполните ./roam.sh connect.",
++  "4a886efc6443b1bd": "Подключение отменено.",
++  "ef79f211cdaeb30b": "Не удалось сохранить профиль. Проверьте локальное хранилище.",
++  "b589c17b3934e45c": "Проверьте обновления Roam Desktop и коннектора.",
++  "ce96594ab4c649e3": "Откройте Roam Desktop и разблокируйте граф на этом компьютере.",
++  "9f666bd1f19164ca": "Проверьте порт в ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Проверьте имя графа и создайте токен Desktop на этом компьютере.",
++  "cb329e3cab6fcba8": "Для поиска нужен доступ на чтение. Токены только для добавления не позволяют искать.",
++  "b6320ee50cdedc13": "Введите токен графа целиком. Код сопряжения служит для подключения устройства.",
++  "2bcd89aa60e9288b": "Выполните ./roam.sh connect в папке коннектора. Используйте код в течение десяти минут. Предыдущий профиль будет заменён.",
++  "37df8413b7ba695f": "Проверьте службу командой ./roam.sh status и подключитесь снова.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Проверить подключение для определения типа",
++  "590a85db88b4f958": "Разрешайте подключение только при совпадении отпечатков в системном окне и настройках.",
++  "0c86f5c8f6fdd23e": "Подключить устройство",
++  "210ec0582cb8ed13": "Разрешите профилю управлять подключениями и искать в доступных графах.",
++  "8532a77f17e9da55": "Roam Cloud · Запросы отправляются на серверы Roam. Roam можно закрыть.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Поиск по этому графу выполняется на этом компьютере. Оставьте граф открытым и разблокированным.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Подключить устройство",
++  "c4018a2d94ce5905": "Токен API",
++  "cab0190cdb1719fb": "Все подключённые графы получают поисковые запросы. T3 сохраняет цитаты в очереди и отправленных сообщениях."
+ }
+diff --git c/apps/web/src/i18n/translations/sv.json w/apps/web/src/i18n/translations/sv.json
+index 7ae11e0a43fc6d7416e47e0eb8338cd9c577a14d..528ec7e9994dac8f82a1980b23a362061dd58240 100644
+--- c/apps/web/src/i18n/translations/sv.json
++++ w/apps/web/src/i18n/translations/sv.json
+@@ -23604,5 +23604,75 @@
+   "1c62629150f90c20": "Alla repon som ägaren har",
+   "d474542c17ada902": "Lägg till åsidosättning",
+   "8077d6efcae6cf94": "Läser in ärenden",
+-  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden"
++  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
++  "61f35d16d45a6822": "Anslut Roam",
++  "207351cabe949ecf": "Engångskod för parkoppling",
++  "e8e722cd49228cc3": "Roam är inte tillgängligt. Kontrollera anslutningen.",
++  "a63558efad22811a": "Roam-referenser kräver huvudchatten. Ta bort dem för att skicka ett sidomeddelande.",
++  "e7dd729c46424088": "Öppna i Roam",
++  "8b568b25565e32a9": "Kopiera referens",
++  "3975dc1fe8960d84": "Kopiera text",
++  "d29455430c01ef40": "Roam-sidor",
++  "268d924d6f673d4c": "Roam-block",
++  "8e64db450d54430a": "Kopieringen misslyckades",
++  "8a786d7b8908e129": "Ange minst två tecken för att söka i Roam.",
++  "f5c683d7504a3acc": "Inga resultat i Roam.",
++  "e98121445618e6f1": "Aktuellt i Roam",
++  "02462f2e83d5870d": "Det gick inte att bifoga Roam-källorna. Kontrollera grafer och anslutning, välj en enda Codex- eller Claude-modell eller ta bort referenserna.",
++  "8c22e90a532de5c5": "Meddelandet överskrider kontextgränsen. Ta bort några referenser och försök igen.",
++  "41b9b385d3cdee79": "Välj en Roam-källa",
++  "298ff7a5cf4e2568": "Inte tillgänglig",
++  "35e6a88e0fa5477d": "Inga resultat i Roam.",
++  "1942f482a587bad0": "Anslutningarna har ändrats. Anslut igen och försök på nytt.",
++  "13ed346455c0865b": "Lås upp nyckelringen eller kontrollera den sparade nyckeln.",
++  "400c5a1306eaadd5": "För många förfrågningar. Försök igen senare.",
++  "731f6c7b3362290f": "Grafen har redan lagts till.",
++  "5b5562ed01feac3c": "Roam nekade åtkomst. Kontrollera grafens namn och nyckel.",
++  "46f4edcc4c84877c": "Kontrollera grafens namn och API-nyckeln.",
++  "45bf8560254debf8": "Lägg till graf",
++  "aeb26bf6fcbadb8b": "Ersätt nyckel",
++  "795f6b613f378165": "Ta bort",
++  "2e7dd9450e48e329": "Glöm den här enheten",
++  "fe18a0686d106b06": "Projektåtkomst",
++  "fa7e98bb778bc82e": "Läsåtkomst verifierad",
++  "0e357d82616da075": "Text från citerade block och sidtitlar skickas till modellen och kan finnas kvar i chatthistoriken.",
++  "3ffb0aa93e2fe522": "Inga anslutna grafer",
++  "207d667d9366680c": "Inga projekt valda",
++  "9f1243b9b76c55ff": "Väntar på rensning av nyckelringen",
++  "8e9942087cc649d5": "Alla lokala projekt som standard",
++  "96991702a832147c": "Alla lokala projekt",
++  "dfd684d60f9223dd": "Alla lokala projekt utom",
++  "1ddbbd18f7725f62": "Använd en skrivskyddad nyckel. Framtida lokala projekt ingår som standard.",
++  "b205a79bcaa8acb1": "Använd en skrivskyddad nyckel. Projektens åtkomst ändras inte.",
++  "45a3aea5baf5fa71": "Framtida projekt ingår som standard. Avmarkera projekt för att utesluta dem. Stäng av standardinställningen för att rensa lokal åtkomst och välja projekt ett i taget.",
++  "ab3b5821f7c49de0": "Tar bort lokal åtkomst. Återkalla nyckeln separat i Roam.",
++  "1ce3aa2f43b11d84": "Sparade nycklar och chatthistorik finns kvar.",
++  "c404674ac931b4cd": "Ansluter…",
++  "2a55fa32c3095a2a": "Grafnamn",
++  "c7db973da64b6215": "Inga projekt valda",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "Försök igen eller använd en parkopplingskod för att ersätta den parkopplade profilen.",
++  "f1923a55bcc9f460": "Ange engångskoden. Ange token under Lägg till graf.",
++  "c677367445992b5d": "Koden är ogiltig eller har gått ut. Kör ./roam.sh connect igen.",
++  "4a886efc6443b1bd": "Anslutningen avbröts.",
++  "ef79f211cdaeb30b": "Det gick inte att spara profilen. Kontrollera lokalt lagringsutrymme.",
++  "b589c17b3934e45c": "Sök efter uppdateringar av Roam Desktop och anslutningsprogrammet.",
++  "ce96594ab4c649e3": "Öppna Roam Desktop och lås upp grafen på den här datorn.",
++  "9f666bd1f19164ca": "Kontrollera porten i ~/.roam-local-api.json.",
++  "38ea333dbad99732": "Kontrollera grafnamnet och skapa en Desktop-token på den här datorn.",
++  "cb329e3cab6fcba8": "Sökning kräver läsbehörighet. En token som bara får lägga till data kan inte söka.",
++  "b6320ee50cdedc13": "Ange hela grafens token. Parkopplingskoder används för att ansluta enheten.",
++  "2bcd89aa60e9288b": "Kör ./roam.sh connect i anslutningsprogrammets mapp. Använd koden inom tio minuter. Den tidigare profilen ersätts.",
++  "37df8413b7ba695f": "Kontrollera hjälptjänsten med ./roam.sh status och anslut igen.",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "Testa anslutningen för att identifiera typen",
++  "590a85db88b4f958": "Tillåt bara om systemdialogrutan visar samma fingeravtryck.",
++  "0c86f5c8f6fdd23e": "Anslut den här enheten",
++  "210ec0582cb8ed13": "Ge profilen behörighet att hantera anslutningar och söka i tillåtna grafer.",
++  "8532a77f17e9da55": "Roam Cloud · Sökningar skickas till Roams servrar. Roam kan vara stängt.",
++  "28f97a7c0daf7ee6": "Roam Desktop · Sökningar i grafen sker på den här datorn. Håll grafen öppen och upplåst.",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "Anslut den här enheten",
++  "c4018a2d94ce5905": "API-token",
++  "cab0190cdb1719fb": "Alla aktiverade grafer får söktermerna. T3 sparar köade och skickade citat."
+ }
+diff --git c/apps/web/src/i18n/translations/zh.json w/apps/web/src/i18n/translations/zh.json
+index 0eeb314534037099b585ba016ee39f0cbfca0ba2..deac8dfbf3196b2acf720caf63fec015a7630b05 100644
+--- c/apps/web/src/i18n/translations/zh.json
++++ w/apps/web/src/i18n/translations/zh.json
+@@ -22127,5 +22127,75 @@
+   "1c62629150f90c20": "此所有者的所有仓库",
+   "d474542c17ada902": "添加覆盖",
+   "8077d6efcae6cf94": "正在加载 issues",
+-  "cd87cdd348f8dc82": "无法加载 issues"
++  "cd87cdd348f8dc82": "无法加载 issues",
++  "61f35d16d45a6822": "连接 Roam",
++  "207351cabe949ecf": "一次性配对码",
++  "e8e722cd49228cc3": "Roam 不可用。请检查连接器。",
++  "a63558efad22811a": "Roam 引用仅适用于主聊天。请移除引用后再发送侧边消息。",
++  "e7dd729c46424088": "在 Roam 中打开",
++  "8b568b25565e32a9": "复制引用",
++  "3975dc1fe8960d84": "复制文本",
++  "d29455430c01ef40": "Roam 页面",
++  "268d924d6f673d4c": "Roam 块",
++  "8e64db450d54430a": "复制失败",
++  "8a786d7b8908e129": "请至少输入两个字符以搜索 Roam。",
++  "f5c683d7504a3acc": "Roam 中没有匹配结果。",
++  "e98121445618e6f1": "Roam 中的当前内容",
++  "02462f2e83d5870d": "无法附加 Roam 来源。请检查图谱和连接，使用单个 Codex 或 Claude 模型，或移除引用。",
++  "8c22e90a532de5c5": "消息超出上下文限制。请移除部分引用后重试。",
++  "41b9b385d3cdee79": "选择 Roam 来源",
++  "298ff7a5cf4e2568": "不可用",
++  "35e6a88e0fa5477d": "Roam 中没有匹配结果。",
++  "1942f482a587bad0": "连接已变更。请重新连接后重试。",
++  "13ed346455c0865b": "请解锁密钥环或检查已保存的密钥。",
++  "400c5a1306eaadd5": "请求过于频繁，请稍后重试。",
++  "731f6c7b3362290f": "已添加此图谱。",
++  "5b5562ed01feac3c": "Roam 拒绝了访问。请检查图谱名称和密钥。",
++  "46f4edcc4c84877c": "请检查图谱名称和 API 密钥。",
++  "45bf8560254debf8": "添加图谱",
++  "aeb26bf6fcbadb8b": "替换密钥",
++  "795f6b613f378165": "移除",
++  "2e7dd9450e48e329": "忘记此设备",
++  "fe18a0686d106b06": "项目访问权限",
++  "fa7e98bb778bc82e": "已验证读取权限",
++  "0e357d82616da075": "引用的块文本和页面标题将发送给模型，可能保留在聊天记录中。",
++  "3ffb0aa93e2fe522": "未连接任何图谱",
++  "207d667d9366680c": "未选择项目",
++  "9f1243b9b76c55ff": "密钥环待清理",
++  "8e9942087cc649d5": "默认允许所有本地项目",
++  "96991702a832147c": "所有本地项目",
++  "dfd684d60f9223dd": "所有本地项目，以下项目除外：",
++  "1ddbbd18f7725f62": "请使用只读密钥。默认包括今后创建的本地项目。",
++  "b205a79bcaa8acb1": "请使用只读密钥。项目访问权限保持不变。",
++  "45a3aea5baf5fa71": "默认包括今后创建的项目。取消勾选可排除相应项目。关闭默认设置可清除本地访问权限并逐个选择项目。",
++  "ab3b5821f7c49de0": "移除本地访问权限。请另行在 Roam 中撤销密钥。",
++  "1ce3aa2f43b11d84": "已保存的密钥和聊天记录将保留。",
++  "c404674ac931b4cd": "正在连接…",
++  "2a55fa32c3095a2a": "图谱名称",
++  "c7db973da64b6215": "未选择项目",
++  "abe1eee8716630ec": "Roam Research",
++  "b51697b8a803429f": "请重试，或使用配对码替换已配对的配置文件。",
++  "f1923a55bcc9f460": "请输入一次性配对码。图谱令牌应在“添加图谱”中输入。",
++  "c677367445992b5d": "配对码无效或已过期。请重新运行 ./roam.sh connect。",
++  "4a886efc6443b1bd": "连接已取消。",
++  "ef79f211cdaeb30b": "无法保存此配置文件。请检查本地存储。",
++  "b589c17b3934e45c": "请检查 Roam Desktop 和连接器是否有更新。",
++  "ce96594ab4c649e3": "请在此电脑上打开 Roam Desktop 并解锁图谱。",
++  "9f666bd1f19164ca": "请检查 ~/.roam-local-api.json 中的端口。",
++  "38ea333dbad99732": "请检查图谱名称并在此电脑上创建 Desktop 令牌。",
++  "cb329e3cab6fcba8": "搜索需要读取权限。仅追加令牌无法搜索。",
++  "b6320ee50cdedc13": "请输入完整的图谱令牌。配对码用于连接此设备。",
++  "2bcd89aa60e9288b": "请在连接器目录中运行 ./roam.sh connect。请在十分钟内使用配对码，配对后会替换之前的配置文件。",
++  "37df8413b7ba695f": "请用 ./roam.sh status 检查辅助服务，然后重新连接。",
++  "dc2a6d999d0f1c18": "Cloud",
++  "662df1adc6b35beb": "测试连接以识别类型",
++  "590a85db88b4f958": "仅当系统对话框显示相同指纹时才允许连接。",
++  "0c86f5c8f6fdd23e": "连接此设备",
++  "210ec0582cb8ed13": "允许此配置文件管理连接并搜索有权访问的图谱。",
++  "8532a77f17e9da55": "Roam Cloud · 搜索请求会发送至 Roam 服务器。Roam 可以保持关闭。",
++  "28f97a7c0daf7ee6": "Roam Desktop · 此图谱的搜索在本机进行。请保持图谱打开并解锁。",
++  "84c61b7152682f7a": "Roam Settings → Graph → API Tokens (Cloud) or Local API Tokens (Desktop).",
++  "f2b55cdfbe8666c2": "连接此设备",
++  "c4018a2d94ce5905": "API 令牌",
++  "cab0190cdb1719fb": "所有启用的图谱都会收到搜索词。T3 会保留排队中和已发送的引用。"
+ }
+diff --git c/apps/web/src/lib/composerContextRecords.ts w/apps/web/src/lib/composerContextRecords.ts
+index 2c7fb5658f3d4dc867c64bd4125a8b3c9dcd5209..e223b747e17f97bd4cf2fa0f62f2fc40cec02848 100644
+--- c/apps/web/src/lib/composerContextRecords.ts
++++ w/apps/web/src/lib/composerContextRecords.ts
+@@ -633,6 +633,7 @@ export function buildMessageContext(input: {
+   threadContexts?: ReadonlyArray<ThreadContextRecord>;
+   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+   replyTo?: ResponseContextRecord | null;
++  roamRecords?: ReadonlyArray<ComposerContextRecord>;
+   attachments?: ReadonlyArray<BoundComposerAttachment>;
+ }): OrchestrationMessageContext | undefined {
+   const screenshotAttachmentIds = new Set(
+@@ -641,6 +642,7 @@ export function buildMessageContext(input: {
+     ),
+   );
+   const records: ComposerContextRecord[] = [
++    ...(input.roamRecords ?? []),
+     ...input.terminalContexts.map(terminalContextRecord),
+     ...input.reviewComments.map(reviewCommentContextRecord),
+     ...(input.threadContexts ?? []),
+diff --git c/apps/web/src/markdown/wordsHast.ts w/apps/web/src/markdown/wordsHast.ts
+index 82c48c0924762dd03f29a402fd247614a6285489..09f3cc3ef88d85696008e55b8d34413579c0cfba 100644
+--- c/apps/web/src/markdown/wordsHast.ts
++++ w/apps/web/src/markdown/wordsHast.ts
+@@ -23,11 +23,18 @@ import {
+   sanitizeChatHast,
+ } from "@t3tools/shared/markdownHast";
+ 
++import { parseRoamUrl, type RoamDestination } from "../roam/references";
+ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
+ import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+ import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+ 
++declare module "hast" {
++  interface ElementData {
++    roamDestination?: RoamDestination;
++  }
++}
++
+ /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
+ export interface MarkdownExtensions {
+   /**
+@@ -988,6 +995,12 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
+         children: [{ type: "text", value: "Footnotes" }],
+       });
+     } else if (tagName === "a" && typeof props.href === "string") {
++      // Keep only validated destinations on Markdown anchors. Raw HTML has no source position.
++      const { inert, preview, changeRequest } = walk.options.extensions;
++      if (child.position && !inCode && !inLink && !inert && !preview && !changeRequest) {
++        const roamDestination = parseRoamUrl(props.href);
++        if (roamDestination) child.data = { ...child.data, roamDestination };
++      }
+       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
+       const path = windowsPath(props.href);
+       props.href = path ? driveFileUrl(path) : normalizeUri(props.href);
+diff --git c/apps/web/src/routeTree.gen.ts w/apps/web/src/routeTree.gen.ts
+index adae0ab0915696172116e1cda060d39dfb71617e..c9c92851f6ad74873a810d31c7547dc0c1404f96 100644
+--- c/apps/web/src/routeTree.gen.ts
++++ w/apps/web/src/routeTree.gen.ts
+@@ -34,6 +34,7 @@ import { Route as ChatSettingsSourceControlRouteImport } from './routes/_chat.se
+ import { Route as ChatSettingsSnapShotRouteImport } from './routes/_chat.settings.snap-shot'
+ import { Route as ChatSettingsSecretsRouteImport } from './routes/_chat.settings.secrets'
+ import { Route as ChatSettingsScheduledTasksRouteImport } from './routes/_chat.settings.scheduled-tasks'
++import { Route as ChatSettingsRoamRouteImport } from './routes/_chat.settings.roam'
+ import { Route as ChatSettingsProvidersRouteImport } from './routes/_chat.settings.providers'
+ import { Route as ChatSettingsProjectsRouteImport } from './routes/_chat.settings.projects'
+ import { Route as ChatSettingsOpenSourceLicensesRouteImport } from './routes/_chat.settings.open-source-licenses'
+@@ -184,6 +185,11 @@ const ChatSettingsScheduledTasksRoute =
+     path: '/scheduled-tasks',
+     getParentRoute: () => ChatSettingsRoute,
+   } as any)
++const ChatSettingsRoamRoute = ChatSettingsRoamRouteImport.update({
++  id: '/roam',
++  path: '/roam',
++  getParentRoute: () => ChatSettingsRoute,
++} as any)
+ const ChatSettingsProvidersRoute = ChatSettingsProvidersRouteImport.update({
+   id: '/providers',
+   path: '/providers',
+@@ -337,6 +343,7 @@ export interface FileRoutesByFullPath {
+   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
+   '/settings/projects': typeof ChatSettingsProjectsRoute
+   '/settings/providers': typeof ChatSettingsProvidersRoute
++  '/settings/roam': typeof ChatSettingsRoamRoute
+   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
+   '/settings/secrets': typeof ChatSettingsSecretsRoute
+   '/settings/snap-shot': typeof ChatSettingsSnapShotRoute
+@@ -385,6 +392,7 @@ export interface FileRoutesByTo {
+   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
+   '/settings/projects': typeof ChatSettingsProjectsRoute
+   '/settings/providers': typeof ChatSettingsProvidersRoute
++  '/settings/roam': typeof ChatSettingsRoamRoute
+   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
+   '/settings/secrets': typeof ChatSettingsSecretsRoute
+   '/settings/snap-shot': typeof ChatSettingsSnapShotRoute
+@@ -435,6 +443,7 @@ export interface FileRoutesById {
+   '/_chat/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
+   '/_chat/settings/projects': typeof ChatSettingsProjectsRoute
+   '/_chat/settings/providers': typeof ChatSettingsProvidersRoute
++  '/_chat/settings/roam': typeof ChatSettingsRoamRoute
+   '/_chat/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
+   '/_chat/settings/secrets': typeof ChatSettingsSecretsRoute
+   '/_chat/settings/snap-shot': typeof ChatSettingsSnapShotRoute
+@@ -485,6 +494,7 @@ export interface FileRouteTypes {
+     | '/settings/open-source-licenses'
+     | '/settings/projects'
+     | '/settings/providers'
++    | '/settings/roam'
+     | '/settings/scheduled-tasks'
+     | '/settings/secrets'
+     | '/settings/snap-shot'
+@@ -533,6 +543,7 @@ export interface FileRouteTypes {
+     | '/settings/open-source-licenses'
+     | '/settings/projects'
+     | '/settings/providers'
++    | '/settings/roam'
+     | '/settings/scheduled-tasks'
+     | '/settings/secrets'
+     | '/settings/snap-shot'
+@@ -582,6 +593,7 @@ export interface FileRouteTypes {
+     | '/_chat/settings/open-source-licenses'
+     | '/_chat/settings/projects'
+     | '/_chat/settings/providers'
++    | '/_chat/settings/roam'
+     | '/_chat/settings/scheduled-tasks'
+     | '/_chat/settings/secrets'
+     | '/_chat/settings/snap-shot'
+@@ -784,6 +796,13 @@ declare module '@tanstack/react-router' {
+       preLoaderRoute: typeof ChatSettingsScheduledTasksRouteImport
+       parentRoute: typeof ChatSettingsRoute
+     }
++    '/_chat/settings/roam': {
++      id: '/_chat/settings/roam'
++      path: '/roam'
++      fullPath: '/settings/roam'
++      preLoaderRoute: typeof ChatSettingsRoamRouteImport
++      parentRoute: typeof ChatSettingsRoute
++    }
+     '/_chat/settings/providers': {
+       id: '/_chat/settings/providers'
+       path: '/providers'
+@@ -961,6 +980,7 @@ interface ChatSettingsRouteChildren {
+   ChatSettingsOpenSourceLicensesRoute: typeof ChatSettingsOpenSourceLicensesRoute
+   ChatSettingsProjectsRoute: typeof ChatSettingsProjectsRoute
+   ChatSettingsProvidersRoute: typeof ChatSettingsProvidersRoute
++  ChatSettingsRoamRoute: typeof ChatSettingsRoamRoute
+   ChatSettingsScheduledTasksRoute: typeof ChatSettingsScheduledTasksRoute
+   ChatSettingsSecretsRoute: typeof ChatSettingsSecretsRoute
+   ChatSettingsSnapShotRoute: typeof ChatSettingsSnapShotRoute
+@@ -992,6 +1012,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
+   ChatSettingsOpenSourceLicensesRoute: ChatSettingsOpenSourceLicensesRoute,
+   ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,
+   ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,
++  ChatSettingsRoamRoute: ChatSettingsRoamRoute,
+   ChatSettingsScheduledTasksRoute: ChatSettingsScheduledTasksRoute,
+   ChatSettingsSecretsRoute: ChatSettingsSecretsRoute,
+   ChatSettingsSnapShotRoute: ChatSettingsSnapShotRoute,
+diff --git c/pnpm-lock.yaml w/pnpm-lock.yaml
+index 978cf90f6dec9c83c422e9bd24728ae798c3dbe3..430fa16c1a9b32cfea3020faed3fcd83f85c5b7b 100644
+--- c/pnpm-lock.yaml
++++ w/pnpm-lock.yaml
+@@ -1496,6 +1496,9 @@ importers:
+       html-url-attributes:
+         specifier: ^3.0.1
+         version: 3.0.1
++      jose:
++        specifier: 6.3.1
++        version: 6.3.1
+       jszip:
+         specifier: 'catalog:'
+         version: 3.10.1

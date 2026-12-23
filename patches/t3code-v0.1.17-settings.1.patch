@@ -11,21 +11,56 @@ index 065bca228231ba645d97bffe8e243c5e872f0f37..3e69cf573892676522db919627f89112
      "katex": "^0.18.2",
      "lucide-react": "^0.564.0",
 diff --git c/apps/web/src/components/ChatMarkdown.browser.test.tsx w/apps/web/src/components/ChatMarkdown.browser.test.tsx
-index f39700d01ce7c2438de948c1dae8da76beb7b2a0..d076b146ad7b73005a0765d233b03a7e0965b726 100644
+index f39700d01ce7c2438de948c1dae8da76beb7b2a0..4b149ef433413880bfc49c4e2c162471a8ebe46c 100644
 --- c/apps/web/src/components/ChatMarkdown.browser.test.tsx
 +++ w/apps/web/src/components/ChatMarkdown.browser.test.tsx
-@@ -214,6 +214,7 @@ vi.mock(import("../speech/readAloud"), async () => {
+@@ -214,6 +214,12 @@ vi.mock(import("../speech/readAloud"), async () => {
    };
  });
  
 +import { RoamReplyContext } from "../roam/Inline";
++import { openRoam } from "../roam/transport";
++vi.mock(import("../roam/transport"), async (original) => ({
++  ...(await original()),
++  openRoam: vi.fn(),
++}));
  import ChatMarkdown from "./ChatMarkdown";
  import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
  import {
-@@ -506,6 +507,39 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
+@@ -506,6 +512,71 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
    return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
  }
  
++it("opens labeled Roam links only on activation and offers a web link on failure", async () => {
++  setup();
++  const uri = "roam://#/app/Demo-2/page/TEST_0001";
++  const open = vi.mocked(openRoam).mockReset().mockResolvedValue(undefined);
++  await using screen = await renderText(
++    [
++      "See [five-block note](" + uri + ").",
++      "[bad](roam://host/#/app/Demo/page/uid) [query](" + uri + "?attr=1)",
++      "[wrong](roam://#/app/Demo/search/uid) [encoded](" + uri + "%2Fextra)",
++      "`[code](" + uri + ")`",
++      '<a href="' + uri + '">raw HTML</a>',
++      "[web](https://roamresearch.com/#/app/Demo-2/page/TEST_0001)",
++    ].join("\n\n"),
++  );
++  const link = screen.getByRole("link", { name: "five-block note" });
++  await expect.element(link).toHaveAttribute("href", uri);
++  expect(screen.container.querySelectorAll('a[href^="roam:"]')).toHaveLength(1);
++  await expect
++    .element(screen.getByRole("link", { name: "web" }))
++    .toHaveAttribute("href", "https://roamresearch.com/#/app/Demo-2/page/TEST_0001");
++  expect(open).not.toHaveBeenCalled();
++  await userEvent.click(link);
++  expect(open).toHaveBeenCalledExactlyOnceWith("Demo-2", "TEST_0001");
++  open.mockRejectedValueOnce(new Error("unavailable"));
++  await userEvent.keyboard("{Enter}");
++  await expect
++    .element(screen.getByRole("link", { name: "Open in browser" }))
++    .toHaveAttribute("href", "https://roamresearch.com/#/app/Demo-2/page/TEST_0001");
++});
++
 +it("Roam shows saved text in prose, lists and tables but leaves links and code intact", async () => {
 +  setup();
 +  const source = "((TEST-0001))";
@@ -54,19 +89,44 @@ index f39700d01ce7c2438de948c1dae8da76beb7b2a0..d076b146ad7b73005a0765d233b03a7e
 +  expect(screen.container.querySelector("code")?.textContent).toBe(source);
 +  expect(screen.container.querySelector("a")?.textContent).toBe(source);
 +  await userEvent.click(chips[0]!);
-+  expect(
-+    document.querySelector('a[href="https://roamresearch.com/#/app/Demo/page/TEST-0001"]'),
-+  ).toBeTruthy();
++  const open = document.querySelector('a[href="roam://#/app/Demo/page/TEST-0001"]');
++  expect(open).toBeTruthy();
++  vi.mocked(openRoam).mockReset().mockResolvedValue(undefined);
++  await userEvent.click(open!);
++  expect(openRoam).toHaveBeenCalledExactlyOnceWith("Demo", "TEST-0001");
 +});
 +
  function buttonsLabelled(container: HTMLElement, label: string) {
    return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
      (button) => button.getAttribute("aria-label") === label,
 diff --git c/apps/web/src/components/ChatMarkdown.tsx w/apps/web/src/components/ChatMarkdown.tsx
-index f99661965fc21d922149d0873b096da3336ff6b4..b67b08654546e36e9a988dccee6ec734767be1aa 100644
+index f99661965fc21d922149d0873b096da3336ff6b4..ce56533053ba0dbd6c786a3407a7e422c69d7d18 100644
 --- c/apps/web/src/components/ChatMarkdown.tsx
 +++ w/apps/web/src/components/ChatMarkdown.tsx
-@@ -2416,7 +2416,9 @@ type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["compo
+@@ -227,6 +227,7 @@ import {
+   withProperties,
+ } from "./chat/markdownIslands";
+ import type { Element as HastElement } from "hast";
++import { RoamLink } from "../roam/Inline";
+ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
+ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+ import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
+@@ -1651,6 +1652,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
+     if (citation) {
+       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+     }
++    const roam = node?.data?.roamDestination;
++    if (roam) {
++      return (
++        <RoamLink target={roam} className={props.className}>
++          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
++        </RoamLink>
++      );
++    }
+     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
+     if (threadLink) {
+       const written = hastPlainTextDeep(node);
+@@ -2416,7 +2425,9 @@ type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["compo
  function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentionSkill>): boolean {
    return node.children.some((child) =>
      child.type === "text"
@@ -77,306 +137,8 @@ index f99661965fc21d922149d0873b096da3336ff6b4..b67b08654546e36e9a988dccee6ec734
          collectComposerModelMentions(child.value).length > 0
        : child.type === "element" &&
          child.tagName !== "code" &&
-diff --git c/apps/web/src/components/ChatView.browser.test.tsx w/apps/web/src/components/ChatView.browser.test.tsx
-index 9566bfea61b2bbc3f433ccbddcd61a8543f08c89..f4e3a7f64c8f1ef704fd20026312a4a1ffbd63e5 100644
---- c/apps/web/src/components/ChatView.browser.test.tsx
-+++ w/apps/web/src/components/ChatView.browser.test.tsx
-@@ -18,6 +18,13 @@ import * as Stream from "effect/Stream";
- import { expect, it, vi } from "vite-plus/test";
- import { cdp, page, userEvent } from "vite-plus/test/browser";
- 
-+import { applyCatalog, scopeOf } from "~/roam/client";
-+import { read as readGraph, manage as manageGraph } from "~/roam/transport";
-+vi.mock(import("~/roam/transport"), async (original) => ({
-+  ...(await original()),
-+  read: vi.fn(),
-+  manage: vi.fn(),
-+}));
- import { AppRoot } from "~/AppRoot";
- // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
- // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -495,6 +502,279 @@ it("a draft opened with a pull request chip starts with the caret after the chip
-   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
- });
- 
-+it("Roam restores project access, selects a block in the second graph and sends only the selected context", async () => {
-+  const thread = threadWithHistory("roam-test", 1);
-+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
-+  await using _app = await render(<AppRoot router={router} />, { router: false });
-+  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
-+  const catalog = {
-+    revision: 1,
-+    cleanup: 0,
-+    graphs: ["Demo", "Other"].map((name) => ({
-+      name,
-+      id: "legacy-" + name,
-+      checked: 1,
-+      scopes: [],
-+      allProjects: { environment: ENVIRONMENT_ID, excluded: [] },
-+    })),
-+  };
-+  vi.mocked(manageGraph).mockResolvedValue(catalog);
-+  applyCatalog(catalog);
-+  let offline = true;
-+  const lookups: string[] = [];
-+  vi.mocked(readGraph).mockImplementation(async (_, request) => {
-+    const { id, action, kind, fragment, refs } = JSON.parse(JSON.stringify(request));
-+    const graph = id.slice(7);
-+    if (action === "resolve") {
-+      if (offline) throw new Error("offline");
-+      lookups.push(graph);
-+    }
-+    if (kind === "page" || refs?.[0]?.kind === "page") {
-+      if (fragment) expect(fragment).toBe("Pag");
-+      return {
-+        hits: [{ graph, kind: "page", uid: "DEMO-PG01", title: "Page A", text: "" }],
-+      };
-+    }
-+    if (fragment) expect(fragment).toBe("confirm the");
-+    return {
-+      hits: [
-+        {
-+          graph,
-+          kind: kind ?? "block",
-+          uid: "TEST-0001",
-+          title: "Venue notes",
-+          text: graph === "Demo" ? "Confirm the venue by Friday." : "Confirm the venue by Monday.",
-+        },
-+      ],
-+    };
-+  });
-+  try {
-+    const editor = page.getByTestId("composer-editor");
-+    await userEvent.click(editor);
-+    await insertText("When? ");
-+    expect(page.getByRole("button", { name: "Roam", exact: true }).query()).toBeNull();
-+    expect(readGraph).not.toHaveBeenCalled();
-+    await insertText("((confirm the");
-+    await expect.element(page.getByText("Confirm the venue by Monday.")).toBeVisible();
-+    await userEvent.keyboard("{ArrowDown}{Enter}");
-+    await vi.waitFor(() => expect(editor.element().textContent).toContain("Monday"));
-+    await insertText("[[Pag");
-+    await expect.element(page.getByText("Page A", { exact: true }).first()).toBeVisible();
-+    await userEvent.keyboard("{Tab}");
-+    await vi.waitFor(() =>
-+      expect(editor.element().textContent?.replace(/\s+/g, " ")).toContain("Page A"),
-+    );
-+    const readDraft = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id));
-+    const draft = readDraft();
-+    expect(draft).toContain("t3-context://v1/roam-block");
-+    expect(draft).not.toContain("Monday");
-+    expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
-+    await userEvent.keyboard("{Enter}");
-+    await expect.element(page.getByText(/Could not attach Roam sources/).first()).toBeVisible();
-+    expect(readDraft()).toBe(draft);
-+    expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
-+    offline = false;
-+    await userEvent.keyboard("{Enter}");
-+    await vi.waitFor(() =>
-+      expect(dispatchedCommands().find((c) => c.type === "message.dispatch")).toMatchObject({
-+        context: {
-+          records: [
-+            {
-+              kind: "roam-block",
-+              payload: { graph: "Other", text: "Confirm the venue by Monday." },
-+            },
-+            { kind: "roam-page", payload: { graph: "Demo", title: "Page A", text: "" } },
-+          ],
-+        },
-+      }),
-+    );
-+    expect(lookups).toEqual(["Other", "Demo"]);
-+  } finally {
-+    applyCatalog({ graphs: [], revision: 2, cleanup: 0 });
-+    vi.mocked(readGraph).mockReset();
-+  }
-+});
-+
-+it("Roam Settings tests a masked key, defaults to local projects and excludes one project", async () => {
-+  await page.viewport(1400, 900);
-+  const thread = threadWithHistory("roam-settings", 1);
-+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
-+  const sentinel = "roam-graph-token-test-sentinel";
-+  const excluded: string[] = [];
-+  let saved = false;
-+  vi.mocked(manageGraph).mockImplementation(async (body) => {
-+    const { action, name, token, scope, enabled, environment } = JSON.parse(JSON.stringify(body));
-+    if (action === "save" || action === "test") {
-+      expect(name).toBe("Other");
-+      if (token !== sentinel) throw new Error("reauthorize");
-+      if (action === "save") {
-+        expect(environment).toBe(ENVIRONMENT_ID);
-+        saved = true;
-+      }
-+    }
-+    if (action === "grant" && !enabled) excluded.push(scope);
-+    return {
-+      revision: 1,
-+      cleanup: 0,
-+      graphs: saved
-+        ? [
-+            {
-+              name: "Other",
-+              id: "other",
-+              checked: 1,
-+              scopes: [],
-+              allProjects: { environment: ENVIRONMENT_ID, excluded },
-+            },
-+          ]
-+        : [],
-+    };
-+  });
-+  await using _app = await render(<AppRoot router={router} />, { router: false });
-+  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
-+  await router.navigate({ to: "/settings/roam" });
-+  const button = (name: string) => page.getByRole("button", { name, exact: true });
-+  await expect.element(button("Add graph")).toBeVisible();
-+  const activate = async (label: string) => {
-+    await expect.element(button(label)).toBeEnabled();
-+    (button(label).element() as HTMLButtonElement).focus();
-+    await userEvent.keyboard("{Enter}");
-+  };
-+  await activate("Add graph");
-+  await page.getByLabelText("Graph name").fill("Other");
-+  const key = page.getByLabelText("API token", { exact: true });
-+  await expect.element(key).toHaveAttribute("type", "password");
-+  await key.fill("invalid");
-+  await activate("Test connection");
-+  await expect.element(page.getByText(/Roam rejected access/)).toBeVisible();
-+  await expect.element(key).toHaveValue("");
-+  await key.fill(sentinel);
-+  await activate("Test connection");
-+  await expect.element(page.getByText(/Other · Read access verified/)).toBeVisible();
-+  await activate("Save");
-+  await expect.element(page.getByText(/All local projects/)).toBeVisible();
-+  expect(JSON.stringify([localStorage, sessionStorage, location.href])).not.toContain(sentinel);
-+  expect(excluded).toEqual([]);
-+  await activate("Project access");
-+  const grant = page.getByRole("checkbox", { name: /render/ });
-+  await expect.element(grant).toBeEnabled();
-+  await expect.element(grant).toBeChecked();
-+  (grant.element() as HTMLElement).focus();
-+  await userEvent.keyboard(" ");
-+  await vi.waitFor(() => expect(excluded).toEqual([scopeOf(ENVIRONMENT_ID, PROJECT_ID)]));
-+  await activate("Done");
-+  applyCatalog({ graphs: [], revision: 2, cleanup: 0 });
-+  vi.mocked(manageGraph).mockReset();
-+});
-+
-+it("Roam cancels conflicting pasted sources without sending, then binds just the chosen one", async () => {
-+  const thread = threadWithHistory("roam-ambiguity", 1);
-+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
-+  );
-+  await router.load();
-+  using _bridge = stubGlobal("desktopBridge", {
-+    getLocalEnvironmentEnabled: () => true,
-+    getLocalEnvironmentBootstraps: () => [],
-+    getWindowZoomFactor: () => 1,
-+    onQuitShortcut: () => () => {},
-+    onMenuAction: () => () => {},
-+    onNotificationBadgeClear: () => () => {},
-+    onTrackpadScrollBegin: () => () => {},
-+    onTrackpadScrollEnd: () => () => {},
-+  });
-+  const catalog = {
-+    revision: 1,
-+    cleanup: 0,
-+    graphs: ["Demo", "Other"].map((name) => ({
-+      name,
-+      id: name,
-+      checked: 1,
-+      scopes: [scopeOf(ENVIRONMENT_ID, PROJECT_ID)],
-+    })),
-+  };
-+  vi.mocked(manageGraph).mockResolvedValue(catalog);
-+  applyCatalog(catalog);
-+  vi.mocked(readGraph).mockImplementation(async (_, body) => {
-+    const { id } = JSON.parse(JSON.stringify(body));
-+    return {
-+      hits: [
-+        {
-+          graph: id,
-+          uid: "TEST-0001",
-+          kind: "block",
-+          title: "Venue",
-+          text: id === "Demo" ? "Friday" : "Monday",
-+        },
-+      ],
-+    };
-+  });
-+  await using _app = await render(<AppRoot router={router} />, { router: false });
-+  await expect.element(page.getByText("Answer 0 for " + thread.id + ".")).toBeVisible();
-+  const editor = page.getByTestId("composer-editor");
-+  await editor.click();
-+  await insertText("When? ((TEST-0001))");
-+  await userEvent.keyboard("{Enter}");
-+  const option = page.getByRole("button", { name: /Other.*Monday/ });
-+  await expect.element(option).toBeVisible();
-+  await userEvent.keyboard("{Escape}");
-+  await expect.element(option).not.toBeInTheDocument();
-+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
-+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe(
-+    "When? ((TEST-0001))",
-+  );
-+  await editor.click();
-+  await userEvent.keyboard("{End}{Enter}");
-+  await option.click();
-+  await vi.waitFor(() =>
-+    expect(dispatchedCommands().find((c) => c.type === "message.dispatch")).toMatchObject({
-+      context: { records: [{ kind: "roam-block", payload: { graph: "Other", text: "Monday" } }] },
-+    }),
-+  );
-+  applyCatalog({ graphs: [], revision: 2, cleanup: 0 });
-+  vi.mocked(readGraph).mockReset();
-+  vi.mocked(manageGraph).mockReset();
-+});
- it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
-   const thread = threadWithHistory("rejected-send", 1);
-   using _environment = installFakeEnvironment([thread], {
 diff --git c/apps/web/src/components/chat/ChatComposer.tsx w/apps/web/src/components/chat/ChatComposer.tsx
-index 48e8561496dd8529b93b94c137c95e20e83616e9..469ac8781dd4ccf1865e8c475df7f68bcb098885 100644
+index 48e8561496dd8529b93b94c137c95e20e83616e9..67cf03781a14f6e2c3ea28be4c22a7ba2fd32222 100644
 --- c/apps/web/src/components/chat/ChatComposer.tsx
 +++ w/apps/web/src/components/chat/ChatComposer.tsx
 @@ -18,6 +18,9 @@ import {
@@ -384,7 +146,7 @@ index 48e8561496dd8529b93b94c137c95e20e83616e9..469ac8781dd4ccf1865e8c475df7f68b
    runtimeModeDenial,
  } from "./runtimeModeConfig";
 +import { RoamChoices, useRoamScope, useRoamSuggestions } from "../../roam/Composer";
-+import { RoamDraft, rememberSelection } from "../../roam/draft";
++import { RoamDraft, selectionEdit } from "../../roam/draft";
 +import { triggerAt } from "../../roam/references";
  import { isLocalEnvironmentDisabled } from "../../localEnvironment";
  import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -462,37 +224,27 @@ index 48e8561496dd8529b93b94c137c95e20e83616e9..469ac8781dd4ccf1865e8c475df7f68b
    });
    const activeComposerMenuItem =
      composerMenuItems.find((item) => item.id === activeComposerMenuItemId) ?? null;
-@@ -2600,6 +2616,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2600,6 +2616,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      });
      const { snapshot, trigger } = resolveActiveComposerTrigger();
      if (!trigger) return;
 +    if (item.type === "roam") {
-+      if (
-+        !roam.session ||
-+        !composerMenuItemsRef.current.includes(item) ||
-+        trigger.kind !== composerTrigger?.kind ||
-+        trigger.rangeStart !== composerTrigger.rangeStart ||
-+        trigger.rangeEnd !== composerTrigger.rangeEnd ||
-+        trigger.query !== composerTrigger.query
-+      )
-+        return;
-+      rememberSelection(roam.session, item.reference, item.label);
-+      const close = trigger.kind === "roam-block" ? "))" : "]]";
-+      const end = trigger.rangeEnd + (snapshot.value.startsWith(close, trigger.rangeEnd) ? 2 : 0);
-+      const replacement = item.reference + " ";
-+      const to = extendReplacementRangeForTrailingSpace(snapshot.value, end, replacement);
-+      if (
-+        applyPromptReplacement(trigger.rangeStart, to, replacement, {
-+          expectedText: snapshot.value.slice(trigger.rangeStart, to),
-+        })
-+      )
++      const edit = selectionEdit(
++        roam.session,
++        item,
++        composerMenuItemsRef.current,
++        composerTrigger,
++        trigger,
++        snapshot.value,
++      );
++      if (edit && applyPromptReplacement(edit.from, edit.to, edit.text, edit.options))
 +        setComposerHighlightedItemId(null);
 +      return;
 +    }
      if (item.type === "path") {
        if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
        const replacement = `${serializeComposerFileLink(item.path)} `;
-@@ -5099,6 +5138,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5099,6 +5128,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                    isLoading={isComposerMenuLoading}
                    triggerKind={composerTriggerKind}
                    emptyStateText={composerMenuEmptyState}
@@ -500,7 +252,7 @@ index 48e8561496dd8529b93b94c137c95e20e83616e9..469ac8781dd4ccf1865e8c475df7f68b
                    activeItemId={activeComposerMenuItem?.id ?? null}
                    onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                    onSelect={onSelectComposerItemStable}
-@@ -5131,102 +5171,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5131,102 +5161,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      onPreviewFileIdChange={setPreviewFileId}
                    />
                  ) : null}
@@ -700,14 +452,14 @@ index 48e8561496dd8529b93b94c137c95e20e83616e9..469ac8781dd4ccf1865e8c475df7f68b
                  {showMobilePendingAnswerActions ? (
                    <div
                      data-chat-composer-mobile-pending-actions="true"
-@@ -5396,6 +5438,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5395,6 +5427,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   );
    return (
      <>
-       {composerForm}
 +      {roam.scope ? <RoamChoices scope={roam.scope} /> : null}
+       {composerForm}
        {addProviderRequest ? (
          <Suspense fallback={null}>
-           <LazyComposerAddProviderDialog
 diff --git c/apps/web/src/components/chat/ComposerCommandMenu.tsx w/apps/web/src/components/chat/ComposerCommandMenu.tsx
 index dd85aaa8eb70dc3dfc49a69391dde31a1dc58516..43cdc6e9bd7b994c02a49b86f3f52fb33289136c 100644
 --- c/apps/web/src/components/chat/ComposerCommandMenu.tsx
@@ -2248,6 +2000,42 @@ index 2c7fb5658f3d4dc867c64bd4125a8b3c9dcd5209..e223b747e17f97bd4cf2fa0f62f2fc40
      ...input.terminalContexts.map(terminalContextRecord),
      ...input.reviewComments.map(reviewCommentContextRecord),
      ...(input.threadContexts ?? []),
+diff --git c/apps/web/src/markdown/wordsHast.ts w/apps/web/src/markdown/wordsHast.ts
+index 74b7b4fb5bbe0712cad89427a0ac1e08fda49a14..9ae23188653138a161c2c8d9c514a3421e4dd883 100644
+--- c/apps/web/src/markdown/wordsHast.ts
++++ w/apps/web/src/markdown/wordsHast.ts
+@@ -23,11 +23,18 @@ import {
+   sanitizeChatHast,
+ } from "@t3tools/shared/markdownHast";
+ 
++import { parseRoamUrl, type RoamDestination } from "../roam/references";
+ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
+ import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+ import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+ 
++declare module "hast" {
++  interface ElementData {
++    roamDestination?: RoamDestination;
++  }
++}
++
+ /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
+ export interface MarkdownExtensions {
+   /**
+@@ -962,6 +969,12 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
+         children: [{ type: "text", value: "Footnotes" }],
+       });
+     } else if (tagName === "a" && typeof props.href === "string") {
++      // Keep only validated destinations on Markdown anchors. Raw HTML has no source position.
++      const { inert, preview, changeRequest } = walk.options.extensions;
++      if (child.position && !inCode && !inLink && !inert && !preview && !changeRequest) {
++        const roamDestination = parseRoamUrl(props.href);
++        if (roamDestination) child.data = { ...child.data, roamDestination };
++      }
+       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
+       const path = windowsPath(props.href);
+       props.href = path ? driveFileUrl(path) : normalizeUri(props.href);
 diff --git c/apps/web/src/routeTree.gen.ts w/apps/web/src/routeTree.gen.ts
 index adae0ab0915696172116e1cda060d39dfb71617e..c9c92851f6ad74873a810d31c7547dc0c1404f96 100644
 --- c/apps/web/src/routeTree.gen.ts

@@ -6,7 +6,7 @@ For a first installation and graph access, follow the [README](README.md). Run c
 
 Use the signed **/Applications/T3 Code (Beta).app** for Apple silicon, stable [v0.1.16](https://github.com/pingdotgg/t3code/tree/v0.1.16) or [v0.1.17](https://github.com/pingdotgg/t3code/tree/v0.1.17). The installer checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the matching release. The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
 
-Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, two builds, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
+Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, web build, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
 
 From the checkout root, set up a local Python environment. Substitute a newer Python 3 executable if needed.
 
@@ -72,18 +72,21 @@ Use a trusted local account. Approve a prompt only after you choose **Connect th
 
 ## Control updates
 
-The following scheduling commands apply to Linux. The installer enables verified build selection. The optional user timer checks for releases and builds compatible frontends. It never replaces the installed T3 application, edits this repository, updates its own code or schedules a desktop restart. Switching frontends can reload the window. Save drafts before changing the selection.
+The following scheduling commands apply to Linux. The installer enables verified build selection. The optional user timer records new releases and prepares only the installed version when needed. Skipped versions stay in the history. It never replaces the installed T3 application, edits this repository, updates its own code or schedules a desktop restart. Switching frontends can reload the window. Save drafts before changing the selection.
 
 | Goal | Command |
 | --- | --- |
 | See what a check would build | `./nightly.sh check --dry-run` |
-| Check and build now | `./nightly.sh check` |
+| Check the installed version now | `./nightly.sh check` |
+| Prepare a published Linux nightly before upgrading | `./nightly.sh prepare <exact-tag>` |
 | Enable checks or change the daily time | `./nightly.sh install 03:00` |
 | Pause checks and keep the schedule | `./nightly.sh pause` |
 | Resume at the saved time | `./nightly.sh resume` |
 | Stage future builds without publishing them to the managed folder | `./nightly.sh manual` |
-| Enable managed selection of prepared builds again | `./nightly.sh auto` |
+| Publish the installed version and enable automatic activation | `./nightly.sh auto` |
 | Remove the schedule and switch to preparation only | `./nightly.sh disable` |
+
+For example, `./nightly.sh prepare v0.1.18-nightly.20261222.6640` verifies that exact release. In automatic mode the result is available in the managed folder when you switch to that version. In manual mode it stays staged. Run `./nightly.sh auto` after upgrading to publish the matching build. It leaves other staged versions alone. An unplanned upgrade may open bundled T3 until the next successful check. A previously failed port marked **needs-review** requires an explicit retry after review.
 
 The timer follows the system’s local calendar and daylight-saving rules. A skipped wall-clock time may be missed. A persistent timer can catch up when the user manager resumes after downtime. Pausing prevents future starts. Let any current build finish. Running `./install.sh` again enables managed selection and preserves the timer’s existing time and enabled state. An explicit `--daily` enables the timer.
 
@@ -91,7 +94,7 @@ The timer follows the system’s local calendar and daylight-saving rules. A ski
 
 The managed loader chooses an exact match at startup. It can use the previous verified build for that same version. If neither works, the recovery screen offers **Retry** or **Use bundled T3 now**. After eight seconds it requests bundled recovery, which clears the folder selection. Use **View → Restore Bundled Frontend** if the recovery screen cannot finish.
 
-To rebuild after resolving a missing prerequisite or reviewing a failed port, run
+After resolving a missing prerequisite or reviewing a failed port, run
 
 ```bash
 tag=$(t3 --version | cut -d' ' -f2)
@@ -99,6 +102,8 @@ tag=$(t3 --version | cut -d' ' -f2)
 ./nightly.sh auto
 ./nightly.sh verify-live "$tag"
 ```
+
+Use `./nightly.sh retry "$tag"` for a fresh verification even when the updater has a matching receipt. This can take several minutes. Quarantined releases still require investigation.
 
 If bundled recovery cleared the selection, choose the printed folder again in **View → Use Custom Frontend…**. No new graph setup is needed for an authorized profile. To revert to a previous verified build for this tag, run `./nightly.sh rollback "$tag"`. This requires a previous build and marks the version for review.
 
@@ -126,9 +131,18 @@ The following paths show the defaults. XDG environment variables can change them
 3. If you installed a timer, run `./nightly.sh disable`. Let any active check finish. Run `./roam.sh disable`. This removes the helper unit and local profile authorization. It preserves graph metadata and any keys you did not remove.
 4. The scripts leave the managed directory intact. Only after confirming it is no longer selected, you can remove that directory, the updater cache and state, and the checkout. Keep private graph metadata until all keyring cleanup has completed.
 
+## Development cache
+
+Run [the development launcher](README.md#edit-the-frontend) from a separate checkout. It uses `$XDG_CACHE_HOME/roam-chat-context-dev` (default `~/.cache/roam-chat-context-dev`). Allow about 5 GiB per checkout and version on Linux, plus room for downloads. The matching T3 tag, platform, connector path, installation inputs and patch determine reuse. Updates to the launcher or mapping can also start a fresh cache. Stop and restart after changing those files or upgrading T3. No development files qualify for installation.
+
+- Edit the originals here. The launcher copies mapped files, including the three shared helper modules. It does not restart the helper. Keep credentials and real graphs out of test fixtures.
+- One process owns a checkout at a time. Stop it before running `./dev.sh check`. For two simultaneous sessions, use separate clones or worktrees. T3 can choose another port if one is busy. Always use the Local URL for this run.
+- For a conflict, unexpected edit or interrupted copy, stop the server, inspect the reported cache and save any work. Move that cache directory aside and rerun. Recheck the new fingerprint before trusting. Rebuilding the cache has no effect on project grants.
+- If a newer tag fails to apply, keep the bundled frontend or a verified exact match and review the conflict. Never serve an older checkout to a newer desktop.
+
 ## Source checks
 
-For maintainers, start with the fast local tests from a clean checkout. On macOS, use `.venv/bin/python3` for the Python commands. After installation, `node checks/keychain.ts` explicitly tests a random disposable slot and deletes it. The regular tests use in-memory credentials. The installer performs the longer upstream and packaged tests.
+For frontend iteration, use `./dev.sh check`. For other changes, choose the relevant local tests below. On macOS, use `.venv/bin/python3` for the Python commands. After installation, `node checks/keychain.ts` explicitly tests a random disposable slot and deletes it. The regular tests use in-memory credentials. The installer performs the longer upstream and packaged tests.
 
 ```bash
 npm ci --include=dev --ignore-scripts --no-audit --no-fund

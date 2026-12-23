@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { splitPromptIntoComposerSegments } from "../composer-editor-mentions";
 import { fits, prepare, applyCatalog, currentChoice, search, sessionFor } from "./client";
-import * as transport from "./transport";
+import { graphTransport as transport } from "./transport";
 import { linkFor, readSnapshot, references, snapshot, triggerAt, type RoamHit } from "./references";
 
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);

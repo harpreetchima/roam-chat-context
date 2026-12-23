@@ -19,21 +19,27 @@ TAG = re.compile(NIGHTLY.pattern + "|" + "|".join(map(re.escape, MAC_TAGS)))
 SHA = re.compile("[a-f0-9]{40}")
 FIRST = "v0.1.17-nightly.20261213.6145"
 BASE = "v0.1.17-nightly.20261217.6360"
+NIGHTLY_6504 = "v0.1.18-nightly.20261220.6504"
 # Only reviewed inputs belong here. A newly built diff never becomes the next baseline.
 PINS = {
+    NIGHTLY_6504: (
+        "67ee179b5bcfe8d8110bb62283f41c4f1304204d",
+        "2acf17f0c3991201d7b3b2529873b9010123e62003c99e05f7303b1116ae586e",
+        "6.3.1",
+    ),
     STABLE_17: (
         "7d83e0cad934e53da313b1e4e410695d9706669d",
-        "a9c8c92341955a5f619f68a2f48c13e1118f1fb167b5fed8825ec3e77c54bcf8",
+        "52c0b19da2465a8b4c8500e8ff2695ff1ba0f1ababb69b96c9a3bb95d11b4f5e",
         "6.3.1",
     ),
     FIRST: (
         "4686cc9ca9418fbef01d95466be43f66f2df5b8d",
-        "12b05e95174bc154293d5b9846de157fcf3397f76b64a5971f7e5f9d2636af82",
+        "0a784c3acf32f39dc85a79d4a4023db23f82af1c74ab15a97baa987cdd773ef5",
         "6.2.17",
     ),
     BASE: (
         "e2f49af163ac82ee0a146140a24faa42372c9f8a",
-        "61c23509e630d262e8a01b911a2ea37c07b0f647c0b370a93cf3f0ad6eaea802",
+        "bb03a29b29e9635cd2dc9de7c163220d2224d22688aefa09787313c4e740c485",
         "6.3.1",
     ),
 }
@@ -41,8 +47,19 @@ COMMITS = {tag: pin[0] for tag, pin in PINS.items()}
 COMMITS[STABLE] = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
 
 
+def nightly_key(tag):
+    date, build = tag.rsplit(".", 2)[1:]
+    return date, int(build)
+
+
 def baseline_for(tag):
-    return FIRST if tag == STABLE else tag if tag in PINS else BASE
+    if tag in PINS:
+        return tag
+    if tag == STABLE:
+        return FIRST
+    if NIGHTLY.fullmatch(tag) and nightly_key(tag) >= nightly_key(NIGHTLY_6504):
+        return NIGHTLY_6504
+    return BASE
 
 
 I18N = "apps/web/src/i18n/translations/"
@@ -183,9 +200,9 @@ def merge_catalog(base, patched, raw):
     return result
 
 
-def paths(recipe, count=44):
+def paths(recipe):
     files = re.findall(r"^diff --git c/(\S+) w/\1$", recipe.read_text(), re.MULTILINE)
-    if len(files) != count or len(set(files)) != len(files):
+    if not files or len(set(files)) != len(files):
         raise Review("Unexpected patch layout")
     return set(files)
 
@@ -273,6 +290,7 @@ OVERLAY = {
     WEB + path: ROOT / "frontend" / path
     for path in (
         "roam/Composer.tsx",
+        "roam/RoamChat.browser.test.tsx",
         "roam/Inline.tsx",
         "roam/client.ts",
         "roam/draft.ts",
@@ -288,29 +306,119 @@ OVERLAY[WEB + "roam/access.ts"] = ROOT / "helper/access.ts"
 OVERLAY[WEB + "roam/token.ts"] = ROOT / "helper/token.ts"
 
 
+TRIGGERS = WEB + "composer-logic.ts"
+UPSTREAM = {
+    "apps/web/package.json",
+    "pnpm-lock.yaml",
+    COMPOSER,
+    TRIGGERS,
+    ROUTE,
+    WEB + "lib/composerContextRecords.ts",
+    WEB + "markdown/wordsHast.ts",
+    *(
+        I18N + lang + ".json"
+        for lang in [
+            "de",
+            "en",
+            "es",
+            "fr",
+            "ja",
+            "ko",
+            "pl",
+            "pt-BR",
+            "ru",
+            "sv",
+            "zh",
+        ]
+    ),
+    *(
+        WEB + "components/" + name
+        for name in (
+            "ChatMarkdown.browser.test.tsx",
+            "ChatMarkdown.tsx",
+            "chat/ComposerCommandMenu.tsx",
+            "chat/SkillInlineText.tsx",
+            "chat/TimelineAssistantRows.tsx",
+            "chat/TimelineUserMessageRow.tsx",
+            "chat/useComposerSend.ts",
+            "chat/useQueuedRunEdit.ts",
+            "composerContextPresentation.tsx",
+            "settings/SettingsScopeSentence.tsx",
+            "settings/SettingsSidebarNav.composition.browser.test.tsx",
+            "settings/SettingsSidebarNav.tsx",
+            "settings/settingsSearch.ts",
+            "settings/useAvailableSettingsSearchItems.ts",
+        )
+    ),
+}
+
+
+def extend_triggers(text):
+    # Do not merge adjacent slash commands or imports from the baseline tag.
+    module = '"@t3tools/shared/composerTrigger";'
+    before = "import { detectComposerTrigger, type ComposerTrigger } from " + module
+    exported = (
+        """export {
+  detectComposerTrigger,
+  type ComposerTrigger,
+  type ComposerTriggerKind,
+} from """
+        + module
+    )
+    if any(
+        len(re.findall("^" + re.escape(anchor) + "$", text, re.MULTILINE)) != 1
+        or text.count(anchor) != 1
+        for anchor in (before, exported)
+    ):
+        raise Review("Review upstream composer trigger declarations")
+    return text.replace(
+        before,
+        """import {
+  detectComposerTrigger,
+  type ComposerTrigger as StandardTrigger,
+} from """
+        + module,
+    ).replace(
+        exported,
+        """export { detectComposerTrigger };
+export type ComposerTriggerKind = StandardTrigger["kind"] | "roam-page" | "roam-block";
+export type ComposerTrigger = Omit<StandardTrigger, "kind"> & { kind: ComposerTriggerKind };""",
+    )
+
+
+def overlay_bytes(work, name, tag):
+    src = OVERLAY[name]
+    if src.resolve() != src or not src.is_file():
+        raise Review("Missing or redirected connector file: " + name)
+    data = src.read_bytes()
+    if (
+        name == WEB + "roam/references.test.ts"
+        and tag
+        and baseline_for(tag) in (STABLE_17, NIGHTLY_6504)
+    ):
+        old = b'from "../composer-editor-mentions"'
+        if (
+            data.count(old) != 1
+            or (work / (WEB + "composer-editor-mentions.ts")).exists()
+        ):
+            raise Review("Review composer mentions import")
+        data = data.replace(
+            old, b'from "@t3tools/client-runtime/composer-editor/mentions"'
+        )
+    return data
+
+
 def overlay(work, tag=None):
     # Check every destination before creating anything. Never replace an upstream file.
-    for name, src in OVERLAY.items():
+    files = {name: overlay_bytes(work, name, tag) for name in OVERLAY}
+    for name in files:
         dest = work / name
-        if src.resolve() != src or not src.is_file():
-            raise Review("Missing or redirected connector file: " + name)
         if dest.resolve() != dest or dest.exists() or dest.is_symlink():
             raise Review("Upstream path collision: " + name)
-    for name, src in OVERLAY.items():
+    for name, data in files.items():
         dest = work / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("xb") as out:
-            data = src.read_bytes()
-            if name == WEB + "roam/references.test.ts" and tag == STABLE_17:
-                old = b'from "../composer-editor-mentions"'
-                if (
-                    data.count(old) != 1
-                    or (work / (WEB + "composer-editor-mentions.ts")).exists()
-                ):
-                    raise Review("Review composer mentions import")
-                data = data.replace(
-                    old, b'from "@t3tools/client-runtime/composer-editor/mentions"'
-                )
             out.write(data)
     git(work, "add", "--", *OVERLAY)
 
@@ -318,7 +426,10 @@ def overlay(work, tag=None):
 def apply(work, tag, baseline=None):
     base = baseline or baseline_for(tag)
     recipe = patch(base)
-    allowed = paths(recipe, 32)
+    allowed = paths(recipe)
+    guarded = {TRIGGERS} if base == NIGHTLY_6504 else set()
+    if allowed != UPSTREAM - guarded:
+        raise Review("Unexpected upstream patch paths")
     if allowed.intersection(OVERLAY):
         raise Review("Integration patch overlaps the source overlay")
     if (
@@ -329,6 +440,7 @@ def apply(work, tag, baseline=None):
     if base == tag:
         git(work, "apply", "--index", str(recipe))
     else:
+        merge_editor = base in (BASE, NIGHTLY_6504)
         locales = {f for f in allowed if f.startswith(I18N)}
         if set(git(work, "ls-files", I18N).splitlines()) != locales:
             raise Review("Locale set changed")
@@ -336,7 +448,7 @@ def apply(work, tag, baseline=None):
             env = {"GIT_INDEX_FILE": temp + "/base"}
             git(work, "read-tree", PINS[base][0], env=env)
             git(work, "apply", "--cached", str(recipe), env=env)
-            if base == BASE:
+            if merge_editor:
                 merge_composer(work, base, env, temp)
             for f in sorted(locales):
                 dest = work / f
@@ -371,7 +483,7 @@ def apply(work, tag, baseline=None):
                 "--3way",
                 "--exclude=" + I18N + "*",
                 "--exclude=" + ROUTE,
-                *(["--exclude=" + COMPOSER] if base == BASE else []),
+                *(["--exclude=" + COMPOSER] if merge_editor else []),
                 str(recipe),
             )
         except Review as error:
@@ -382,9 +494,15 @@ def apply(work, tag, baseline=None):
                 "Source conflicts: "
                 + ", ".join(sorted(unmerged & allowed) or ["inspect patch"])
             ) from error
+    if TRIGGERS in guarded:
+        dest = work / TRIGGERS
+        if dest.resolve() != dest:
+            raise Review("Unsafe composer logic path")
+        dest.write_text(extend_triggers(dest.read_text()))
+        git(work, "add", "--", TRIGGERS)
     overlay(work, tag)
     validate(work, base)
-    return allowed.union(OVERLAY)
+    return UPSTREAM.union(OVERLAY)
 
 
 def validate(work, base):

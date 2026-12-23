@@ -101,7 +101,12 @@ export function linkFor(hit: RoamHit) {
 }
 export const rawFor = (hit: RoamHit) =>
   hit.kind === "block" ? "((" + hit.uid + "))" : "[[" + hit.title + "]]";
-export const urlFor = (hit: RoamHit) =>
+export type RoamDestination = Pick<RoamHit, "graph" | "uid">;
+export function parseRoamUrl(href: string): RoamDestination | null {
+  const match = /^roam:\/\/#\/app\/([\w-]{1,100})\/page\/([\w-]{1,128})$/.exec(href);
+  return match ? { graph: match[1]!, uid: match[2]! } : null;
+}
+export const urlFor = (hit: RoamDestination) =>
   "https://roamresearch.com/#/app/" +
   encodeURIComponent(hit.graph) +
   "/page/" +

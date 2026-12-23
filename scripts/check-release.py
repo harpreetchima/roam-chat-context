@@ -19,6 +19,7 @@ TOP = {
     "SETUP.md",
     "DESIGN.md",
     "install.sh",
+    "dev.sh",
     "roam.sh",
     "nightly.sh",
     "package.json",

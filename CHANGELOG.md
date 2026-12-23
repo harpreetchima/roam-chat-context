@@ -2,9 +2,26 @@
 
 ## [Unreleased]
 
-- Approve a new T3 profile from **Settings → Roam Research → Connect this device**. Manual pairing remains available for recovery and replacement, with separate guidance for malformed and expired codes ([#5](https://github.com/harpreetchima/roam-chat-context/issues/5)).
-- Use one graph form for **Cloud** and **Desktop**. T3 previews the destination and saves a label after verification. Desktop requests bypass environment proxies, refuse redirects and never fall back to Cloud. Based on [@salmonumbrella’s contribution](https://github.com/harpreetchima/roam-chat-context/pull/7) for [#6](https://github.com/harpreetchima/roam-chat-context/issues/6).
-- Add a version-matched Apple silicon build for **T3 Code (Beta) v0.1.17** alongside **v0.1.16**, with a guarded upgrade from the original 0.11.0 Mac loader ([#4](https://github.com/harpreetchima/roam-chat-context/issues/4)).
+**Upgrading from 0.11.0?** Save your drafts and run [`./install.sh`](README.md#build-and-select-the-frontend) from the updated checkout to upgrade the helper and frontend together. Existing graph permissions carry over. [Native Mac verification](DESIGN.md#frontend-implementation-results) is still pending for this revision.
+
+### Added
+
+- Search encrypted hosted graphs through **Roam Desktop**. Use a read-only local token and keep the graph open and unlocked on this computer. Desktop requests bypass proxies, refuse redirects and never switch to Cloud. Based on [@salmonumbrella’s contribution](https://github.com/harpreetchima/roam-chat-context/pull/7) for [#6](https://github.com/harpreetchima/roam-chat-context/issues/6).
+- Pair a new T3 profile from **Settings → Roam Research → Connect this device**. Compare the characters in T3 with the system prompt before approving. [Manual pairing](SETUP.md#recover-a-connection) remains available for recovery or replacement ([#5](https://github.com/harpreetchima/roam-chat-context/issues/5)).
+- Open labeled `roam://` links and **Open in Roam** citations in Roam Desktop. If the app fails to open, use the browser link instead ([#16](https://github.com/harpreetchima/roam-chat-context/pull/16)).
+- The [Apple silicon installer](SETUP.md#manual-checks-and-recovery-on-the-mac) recognizes signed **T3 Code (Beta) v0.1.17** and retains support for **v0.1.16**. Mac update checks remain manual ([#4](https://github.com/harpreetchima/roam-chat-context/issues/4)).
+- Develop the frontend with [`./dev.sh`](README.md#edit-the-frontend) to see edits in T3 without reinstalling. Stop the server and run `./dev.sh check` for focused reference tests. Both commands reuse a matching T3 web checkout and skip release verification.
+
+### Changed
+
+- [Add graph](README.md#connect-a-graph) previews **Cloud** or **Desktop** when you paste a token. Pasting sends no request. T3 saves the label after a successful check ([#11](https://github.com/harpreetchima/roam-chat-context/pull/11)).
+- **Linux update checks now prepare only the installed T3 nightly.** To have the frontend ready before upgrading, [prepare the next version](SETUP.md#control-updates) with `./nightly.sh prepare <exact-tag>`. Otherwise, T3 may open its bundled interface until a matching build is ready.
+- Release preparation builds the web app once and checks that the files stay unchanged through testing and staging. Repeated installs can reuse a matching verified build.
+
+### Fixed
+
+- The Roam source chooser no longer conflicts with T3’s secrets dialog during setup. This conflict blocked Linux builds starting with Nightly 6533. [Packaged desktop checks](DESIGN.md#frontend-implementation-results) passed on Nightlies 6504, 6640 and 6670.
+- Retrying an interrupted build uses a fresh directory so files left by the earlier attempt cannot block the retry.
 
 ## [0.11.0] - 2026-12-19
 

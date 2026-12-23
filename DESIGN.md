@@ -1,3 +1,300 @@
+# A thin T3 web integration for Roam Chat Context
+
+Implemented for review · [Development instructions](README.md#edit-the-frontend) · [Linux results and remaining checks](#frontend-implementation-results)
+
+Prepared by Codex · Updated December 23, 2026
+
+[Implementation steps](#implementation-sequence) · [Verification](#verification-strategy) · [Compatibility trial](#december-22-source-trial) · [Earlier setup work](#simpler-t3-setup-encrypted-roam-graphs-and-t3-v0117-for-mac) · [Release history](#progress-and-decisions)
+
+## Overview
+
+A developer should be able to edit the Roam picker, save the file and see the change in T3 without rebuilding or reinstalling anything. Keep Roam Chat Context in its existing standalone repository. Give it one command to prepare a matching T3 web checkout, start live editing and print the address to use in the desktop app.
+
+Harpreet asked for the simplicity of Captains during development while retaining our release protections and newer work. I recommend separating the editable web checkout from the verified build that people install. Both should use the same small set of changes to T3. Only the release process can make a build available for installation.
+
+## The problem
+
+We already [ship our own source](#sharing-roam-chat-context-as-an-independent-source-repository). The maintenance burden comes from where we insert it and what we ask developers to do to see it working.
+
+- **Feedback is slow.** The [documented full check](README.md#verify-a-change) prepares a temporary T3 checkout. On Nightly 6504, the [first build](updates/inside.sh) took 13.05 seconds to generate routes and build the web app. The [final build at the time](https://github.com/harpreetchima/roam-chat-context/blob/136635264839635fa599d676d3abda273c253f8e/checks/verify.sh) took another 13.19 seconds. Six provider replays took 7.98 seconds and 314 tests across 12 selected files took 20.79 seconds. This excludes setup, 23 helper tests, static checks and desktop checks. These figures come from [one recorded run](#verification-evidence).
+- **Unrelated T3 changes interrupt updates.** From Nightly 6533, T3 [placed its secrets dialog][thin-dialog] exactly where our patch inserted the Roam source picker. The [previous Linux updater](https://github.com/harpreetchima/roam-chat-context/blob/136635264839635fa599d676d3abda273c253f8e/updates/nightly.py) attempted seven releases through 6614 and stopped each time before running any tests. Removing tests would leave the conflict intact.
+- **The installed connector is two commits ahead of main.** Starting on the reviewed GitHub main revision alone would omit the 6504 port and the newer behavior for opening citations in Roam Desktop. [Preserving that work](#current-state) comes first.
+
+## Proposed solution
+
+### One place to edit Roam
+
+Keep the picker, graph selection, reference resolution, citation display, Settings and their tests here. Limit edits in T3 to the places where it needs to call those features. For example, the composer supplies the active project and cursor position. Roam decides whether `[[` or `((` starts a search and which results the user may see. T3 keeps its own editor, keyboard handling, draft storage and send queue.
+
+[Captains][thin-captains] reuses a checkout, copies in its components and installs the web dependencies. Our development command adds the dependencies needed to start T3’s live launcher. Captains can also [fall back to older source][thin-older] when a patch fails. We should keep our exact-version check. A frontend that opens successfully can still send context incorrectly.
+
+### Development, testing and installation
+
+| What I want to do | Proposed workflow | What it costs |
+| --- | --- | --- |
+| See an edit | Run `./dev.sh`. In T3 choose **View → Use Custom Frontend**, paste the printed local URL and choose **Trust and Use** if you trust the checkout. Edit the original files here. | The first run fetches matching source and dependencies. Subsequent component edits use live reload. |
+| Check my change | Run the relevant small test or `./dev.sh check` for a focused frontend check. | Only the chosen checks run. A developer can run the full checks at any time. |
+| Prepare or install a release | Keep `./install.sh --prepare-only` for clean staging and `./install.sh` for installation. | Reuse a fully verified match. A missing or stale build still requires full verification before activation. |
+
+Use the [development instructions](README.md#edit-the-frontend) for both `dev.sh` commands and the [installation guide](SETUP.md) for release builds. The [T3 desktop][thin-guide] owns the server, agent connections and choice of frontend. Developers can switch back to the managed folder or to bundled T3 at any time. Selecting a development URL gives its code desktop privileges and can reload the window. Save drafts first.
+
+### Fewer upgrades to maintain
+
+On Linux, have the optional timer prepare the installed version when needed. Let users explicitly prepare their next version before upgrading T3. Leave other releases alone. Keep Mac checks manual. The tradeoff is that an unplanned T3 upgrade may open bundled T3 until its matching frontend is ready.
+
+## Alternatives considered
+
+| Approach | Cost of an ordinary edit | Cost when T3 changes | Confidence before installation |
+| --- | --- | --- | --- |
+| Keep the current process | A full rehearsal to see the packaged result | Repeated ports and builds for skipped versions | Strong checks for each successful build |
+| Copy Captains’ installer unchanged | One production build per install | Smaller dependency set, possible use of older source | No explicit release test suite in the [reviewed installer][thin-captains] |
+| **Reuse T3 web for development and verify releases separately** | Live edits after initial setup | Maintain a narrow set of integration points and test selected versions | Keep the existing checks and verify the exact files that ship |
+| Build an independent replacement client | Independent UI after a substantial rewrite | Maintain chat, routing, streaming, queues and desktop compatibility ourselves | Would require a much broader parity suite |
+
+T3 documents replacing the web interface. I found no supported API for registering all our composer, send, rendering and Settings behavior in the bundled client. Revisit the integration if T3 exposes those hooks. Prebuilt downloads could shorten first installation, but would require a separate decision on trusted distribution, version coverage and [branding][marks].
+
+## Scope and limitations
+
+Keep the [supported desktop and chat combinations](README.md#before-you-start), helper, read-only access and source distribution. T3 still supplies the web application we build. No changes to an installed T3 application, production server, desktop bridge, provider adapters or upstream repository. No new clients, graph permissions, vault support or T3 update service.
+
+The development cache takes extra disk space. Measure it separately from the current [Linux and Mac build requirements](README.md#install). Release verification still needs platform tools, disposable profiles and access to each supported operating system. A developer working only on the web UI should not need to provision a release test machine.
+
+## How implementation will proceed
+
+1. **Preserve the working connector.** Establish one baseline containing both newer changes. Demonstrate existing behavior before moving code.
+2. **Add live development on 6504.** Demonstrate the first working edit on an already supported version. Developers can use that workflow while we work on later versions.
+3. **Reduce patch conflicts.** Move Roam behavior and tests into this repository. Verify the changes using the existing release process so we can distinguish integration failures from changes to the build.
+4. **Simplify verification and updates.** Try one staged production build, limit automatic work and rehearse upgrades and recovery before changing defaults.
+
+## Risks and unresolved questions
+
+- **Desktop access.** A development frontend can access real conversations and commands. Use synthetic data and an isolated profile for verification. Connecting a trusted development checkout to a personal session is an explicit user choice.
+- **Dependency gaps.** Captains builds static files. T3’s [live development launcher][thin-runner] also imports workspace tooling. Test a filtered installation from empty caches. Include required launcher dependencies explicitly if needed.
+- **One production build may be insufficient.** Router generation must finish before type checking. Keep the two-build release path if the final assets cannot be built and validated once without changing them.
+- **Update policy.** The implementation keeps the configured time and enabled state. The new selection policy takes effect when a user updates the checkout that runs the timer. Users planning an upgrade can [prepare the next release explicitly](SETUP.md#control-updates).
+
+## What success looks like
+
+- From a warm checkout, three successive picker edits appear in the desktop without a dependency install, production build, second T3 backend, provider replay or packaged test. Record time from save to visible change for each.
+- An ordinary change to the picker’s result display touches only connector files. A change in T3’s dialog ordering leaves both dialogs usable.
+- A simulated feed of eleven releases with a verified, unchanged installed version starts zero builds. A missing installed build starts at most one. An explicitly selected upgrade can be prepared separately.
+- The release process rejects development output and incomplete evidence. A failed upgrade leaves the previous build usable, with the same pairing, graph access and saved citations.
+
+---
+
+## Implementation specification for the T3 frontend
+
+### Current state
+
+Reviewed December 23, 2026 in [harpreetchima/roam-chat-context][thin-main] on `chima/t3-frontend-architecture-review`. This worktree and remote `main` were at `ad434adfb8050db9001dc284d820d0bd41eaf02a`. [v0.11.0](https://github.com/harpreetchima/roam-chat-context/releases/tag/v0.11.0) was the latest public release. The installed source and local branch `chima/check-latest-pr-t3-version` both resolved to `1366352`, two commits ahead. T3’s saved selection pointed to the managed folder and its CLI reported Nightly 6504. Neither observation identifies the build in an already open window.
+
+| Local commit in order | What must survive |
+| --- | --- |
+| `a40104b397e9e32485b59da771e7ec852c5e48a5` | [6504][thin-base] source pin and patch, prior tag selection, shared mentions import, upstream `/fork`, skill types, read-aloud offsets, dependencies, tests and history |
+| `136635264839635fa599d676d3abda273c253f8e` | Labeled `roam://` links and citation actions, exact graph and UID validation, helper launch, browser fallback, all four patch updates, Mac test inventories, docs and tests |
+
+These commits were absent from remote main at review. Inspect them locally with `git show`. Relative links such as [source preparation](updates/source.py) open the reader’s checkout. The 6504 patch and link changes become available there after the first step.
+
+**Prior decisions.** [PR #1][pr1] established Mac support and local project defaults. [PR #11][thin-pr11] retained [#7][pr7] and addressed [#4][i4], [#5][i5] and [#6][i6]. Preserve the [tested setup behavior](#implementation-results). [#9][thin-pr9] and [#10][thin-pr10] overlap that work. [Picker shortcuts #12][thin-i12] / [PR #14][thin-pr14] and [vault notes #13][thin-i13] / [PR #15][thin-pr15] were open. Recheck their heads before moving the composer, tests or build inputs. Preserve any work that has since landed, including attribution. Keep pending contributions separate. [Tern][i2], [its PR][thin-pr8] and [Herdr][i3] remain outside this work.
+
+**Instructions.** No repository `AGENTS.md` was present. Follow the current checkout’s instructions, [contributor checks](README.md#verify-a-change), [operating guide](SETUP.md) and the target tag’s [T3 instructions][thin-rules]. Keep private paths, accounts, graph data, raw logs and local service state out of the source archive. No Basecamp discussion specific to this change surfaced in the review.
+
+### Architecture and contracts
+
+Use one source preparation routine in [updates/source.py](updates/source.py) for both workflows. It takes the exact tag, verified upstream commit, reviewed recipe and connector files. It produces a patched web tree and the expected set of changed paths. Development may reuse its own copy. Release verification always starts with a clean, disposable copy.
+
+| Owner | Contract |
+| --- | --- |
+| Roam helper | [Listener](helper/listener.ts), [catalog](helper/catalog.ts), [access](helper/access.ts) and [reader](helper/roam.ts) own credentials, graph selection policy and authorization of every read. Retain protocol and catalog v2, profile identity, revision checks, grants, exclusions and revocation. Desktop reads stay on direct loopback even when proxies are configured. No redirect or Cloud fallback. |
+| Connector UI | [Composer](frontend/roam/Composer.tsx), [client](frontend/roam/client.ts), [references](frontend/roam/references.ts), [inline UI](frontend/roam/Inline.tsx) and [Settings][settings] own Roam decisions. Keep [transport](frontend/roam/transport.ts) as the helper boundary. Bind selected records to graph and UID. Preserve old references and saved snapshots. A block contributes its text and provenance. A page contributes title and identifiers only. |
+| T3 web integration | [Reviewed patches](patches/) supply the project, draft, editor and menu events, call Roam before send and queue edits, render returned records and register Settings. Use [T3 context records][thin-records]. Retain upstream hash routing, origin-relative assets, desktop bridge and sanitization. Never deploy changes to T3’s server. The [temporary server test](checks/replay.sh) stays in release verification. |
+| Release tools | [Build](updates/build.py) binds inputs to evidence. [Updater](updates/nightly.py) selects jobs and tests the packaged desktop. [Publication](updates/publish.py) verifies and switches the version pointer. [Loader](updates/loader.js) selects only the running tag, then its previous verified build or bundled recovery. Development writes to none of those destinations. |
+
+### Implementation sequence
+
+These are the original acceptance criteria. See [implementation results](#frontend-implementation-results) for the checks completed and the remaining platform work. Use disposable fixtures by default. Personal desktop selection, real graph or keyring use, service changes, merging and publication require corresponding authority.
+
+#### FE-01 · Preserve the baseline
+
+Before editing code, inspect the clean worktree, upstream main, installed revision and both local commits. These are read-only checks for the reviewed history.
+
+```bash
+git status --short --branch
+git ls-remote origin HEAD
+git log --oneline ad434ad..1366352
+git diff --stat ad434ad..1366352
+git merge-base --is-ancestor a40104b 1366352
+```
+
+Carry both commits and this plan into the implementation branch, reconciling any intervening main changes. Keep the original commits reachable. If they are unavailable in a fresh clone, retrieve the reviewed source from the maintainer before porting. Do not edit the installation checkout. Retain the 6504 and desktop link entries in the earlier records and the changes in [README](README.md) and [CHANGELOG](CHANGELOG.md).
+
+**Pass when** the implementation history contains both commits, or a reviewed equivalent diff accounts for all 17 changed files. Verify the source and patch hashes and run the [helper](helper/catalog.test.ts) and [updater](updates/test_updates.py) tests. Reuse the [6504 receipt](#verification-evidence) for the baseline if its inputs and assets still match. Otherwise establish a fresh baseline in a disposable profile. Record pre-existing failures separately.
+
+#### FE-02 · Start development from one command
+
+After FE-01, use the preserved 6504 recipe to add `./dev.sh` and `./dev.sh check`. This step does not depend on a later nightly port. Include the new entry point in the [archive allowlist](scripts/check-release.py). Use a separate development checkout of the connector, outside the permanent helper installation.
+
+1. Resolve the installed version using [the existing platform logic](updates/nightly.py) and [Mac verification](updates/macos.py). Check the CLI against the actual desktop version during setup. Refuse unsupported combinations. Never silently choose a different release.
+2. Keep a private, locked cache per connector worktree, platform and upstream commit. Track recipe, tooling and lockfile hashes separately from editable files. Reuse only an owned, matching tree. Report local edits or symlinks that would be overwritten. Invalidate on recipe or tag changes. Never reset an unfamiliar directory.
+3. Try Captains’ `--filter '@t3tools/web...'` with the reviewed package manager, frozen lockfile and disabled lifecycle scripts. Verify the root runner, Vite plugin and focused tests from an empty cache on each platform. If filtering fails, report the missing dependency and use the existing locked installation until the smaller set works. Keep this experiment out of release preparation.
+4. Copy only declared connector files to their mapped paths. Watch the originals and update changed copies atomically, retaining per-tag import adaptations. Stop on deletion or conflicting edits instead of serving a stale copy. Restart preparation for changes to the mapping or upstream patch. A helper source edit must never restart the user’s service.
+5. From the prepared T3 root, run [`vp run dev:web`][thin-dev] on loopback with the [desktop plugin][thin-plugin]. Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset. Print Vite’s actual Local URL and the steps to switch back. Disable development database seeding. Do not start a T3 backend, edit desktop settings, relax helper origins or launch an approval dialog. Stop only the watcher and server owned by this invocation.
+
+**Pass when** cold setup, warm restart, three visible edits and an interrupted sync work in a disposable desktop profile. Verify the helper origin and pairing behavior there. Test two worktrees, a port collision and an unavailable helper. Compare service state, timer, live assets and updater records before and after. Have `./dev.sh check` run the mapped reference tests in the prepared tree and exit with their result, without a persistent Vite server or Electron launch. Both commands must be incapable of producing a release receipt.
+
+#### FE-03 · Put Roam behavior and tests in this repository
+
+Use the FE-01 baseline and the FE-02 development workflow to reproduce the [source trial](#december-22-source-trial). Start with 6504 and keep the earlier recipes working. Review the existing changes to T3 by responsibility.
+
+| In T3 web | Keep in the upstream edit | Move or keep here |
+| --- | --- | --- |
+| `ChatComposer`, `ComposerCommandMenu` | Supply editor state, render suggestions and apply a chosen replacement through the editor | [Trigger matching](frontend/roam/references.ts), [suggestions and source choice](frontend/roam/Composer.tsx), [selection previews](frontend/roam/draft.ts) |
+| `useComposerSend`, `useQueuedRunEdit` | Capture the draft and recheck it after any wait. Let T3 dispatch or update the queue. | [Prepare the context and check input limits](frontend/roam/client.ts). Return an unchanged draft, resolved text and records, cancellation or a recoverable error. |
+| Markdown, timeline and Settings | Pass validated destinations and citation records to components. Register the Settings route, navigation and search. | [Links and citations](frontend/roam/Inline.tsx), [graph management][settings] and the [route component](frontend/routes/_chat.settings.roam.tsx) |
+
+An ordinary send must still bypass Roam resolution. Cancel on a changed thread, project, draft, model, attachments or authorization while awaiting a result. Leave the current draft intact. Preserve unrelated context records when editing a queued send. Keep the main-chat and single-model restrictions.
+
+- Mount the source chooser before `{composerForm}`, away from T3’s later secret dialog. Preserve both dialogs and the existing editor wrapper check.
+- Limit trigger changes to the two validated import and export statements in `composer-logic.ts`. Require exactly one match for each. Leave adjacent T3 commands intact. Group the Settings import with the other state imports.
+- Move the three Roam chat scenarios and transport mock out of `ChatView.browser.test.tsx` into a connector-owned browser suite. Preserve the upstream suite. Isolate Markdown and Settings assertions similarly where existing fixtures permit it.
+- Replace the fixed patch and final file counts with reviewed path sets per recipe. Count guarded edits as upstream changes. Validate the generated route tree separately. Update `OVERLAY`, pin digests, [fingerprints and evidence](updates/build.py), [suite selection](checks/verify.sh), [updater tests](updates/test_updates.py) and [Mac inventories](tests/test_macos.py) together. Missing tests must fail even if unrelated upstream tests increase the total.
+
+**Pass when** the source matrix below applies cleanly and negative tests reject absent or duplicate anchors, redirected paths, collisions, unexpected files, altered pins and translation overwrites. Compare the generated diff with FE-01. Account for every upstream edit by purpose and show a picker-only edit with no patch churn. Use the existing build sequence with the revised suite inventory on 6504 and the later conflict case 6640 before changing how artifacts are built. Record any unverified platform separately.
+
+#### FE-04 · Verify the files that will be installed
+
+After FE-03, keep [Linux](updates/sandbox.sh) and [Mac](updates/macos_sandbox.py) release preparation isolated. Preserve the locked package manager, reviewed hooks, disabled install scripts, verified Electron download and separation between dependency downloads and offline execution. Reuse the build ID from [build.py](updates/build.py). In [inside.sh](updates/inside.sh), try the final `vp build --base "/builds/$ROAM_BUILD_ID/"` once in `apps/web` before the web type check. This proposed ordering should also generate the routes.
+
+Run the remaining [checks](checks/verify.sh) against the same source. Compare the asset inventory before and after the tests. Restore the test-only favicon configuration, check the final path set and reverse application of the patch, then stage those exact assets. [Packaged checks](updates/loader-test.cjs) must exercise that staged build before [promotion](updates/publish.py). If a check changes output, fail the candidate. Keep the old sequence until the new one passes the release matrix.
+
+Bind reuse to the exact platform, tag and upstream SHA, reviewed recipe, lockfiles, all mapped files, verifier inputs and complete test evidence. Include new verification logic in `fingerprint()` or increment the recipe version. The original fingerprint excluded `nightly.py` and `publish.py`. Recheck these before activation on both platforms, including the `auto` path. Invalidate stale evidence when changing verification rules. Retain previously verified same-tag recovery artifacts. A developer cache, a passing source check or an arbitrary `dist` directory cannot satisfy installation.
+
+**Pass when** one fresh build produces verifiable assets and a repeat install can reuse them without a second build. Test changed inputs mid-run, a missing extracted test, altered assets, wrong-channel metadata and interruption before the pointer switch. None may replace a working selection. If route generation still requires two builds, document the measured cost and keep both for releases.
+
+#### FE-05 · Limit update work and rehearse rollout
+
+After FE-03 and a decision on scheduling, update [discovery, pending jobs and activation](updates/nightly.py) together. Retain release identity validation, the feed checkpoint, existing job history, locking and retry backoff. Use the verified release path whether or not the FE-04 optimization succeeds.
+
+- For a scheduled Linux check, select only the installed tag under the recommended policy. A valid current match does no build work. A missing or outdated eligible match gets one verification job. Explicit `./nightly.sh prepare <exact-tag>` can target an upcoming Linux release. Honor manual staging versus automatic publication. Never switch the running window to a different tag.
+- Keep nonselected jobs in the ledger. Do not drain the backlog during `check` or promote all old staged jobs during `auto`. Preserve `needs-review` and `quarantined`, including after rollback. A previously blocked port needs explicit review and retry. A transient failure remains retryable. Dry run must predict the same queue without changing it.
+- Preserve [timer ownership and timing](updates/service.sh), disabled timers, manual Mac checks and both [signed Mac pins](updates/macos.py). Keep T3 upgrades under user control.
+
+**Pass when** [updater fixtures](updates/test_updates.py) cover eleven intervening tags, an unchanged feed, a newly installed skipped tag, explicit preparation, stale receipts, offline retry, rollback, quarantine and concurrent invocations. Verify [Linux install](tests/test_install.py) and [Mac](tests/test_macos.py) behavior. Rehearse a clean install and an upgrade from an existing installation with individual grants and exclusions. Update [README](README.md), [setup and recovery](SETUP.md) and the [changelog](CHANGELOG.md) before release.
+
+### Verification strategy
+
+**Local checks.** These [existing commands](README.md#verify-a-change) run from a separate connector checkout. Run `npm ci` only to provision or refresh dependencies. Choose the tests relevant to the change. On Mac use `./.venv/bin/python3` for the Python commands.
+
+```bash
+npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+npm test
+/usr/bin/python3 -B -m unittest discover -s updates
+/usr/bin/python3 -B -m unittest discover -s tests
+/usr/bin/python3 -B scripts/check-release.py
+```
+
+The last command audits committed content. `--staged` checks the index. Review author metadata separately. In a prepared T3 checkout, [focused iteration][thin-checks] supports `vp test run apps/web/src/roam/references.test.ts` and `vp run check <changed-paths>`. Confirm which root tooling each needs before including it in the development command.
+
+**Release evidence.** Run the historical source matrix when changing the recipe. For release candidates, run the relevant platform checks below on the exact versions to be supported. Retain evidence by tag and platform. Keep the historical matrix out of the installer and daily timer.
+
+| Check | Evidence required |
+| --- | --- |
+| Source preparation | Reproduce the [eleven-tag trial](#december-22-source-trial) and check the older pinned recipes. Verify manifests, translations, lockfile changes and rejection cases. Source checks establish that the integration can be applied. |
+| Editor and rendering | In Chromium, exercise `[[` and `((`, keyboard focus, Tab, Escape, accessible labels, cancellation, duplicate matches, code spans, stale lookups, queue edits and removal of references. Test normal slash commands, upstream dialogs where present and an unmodified ordinary send. Check both newly extracted and retained upstream suites. |
+| Data and provider input | Run [helper tests](helper/local.test.ts), [profile checks](checks/profile.ts) and all six [offline replay cases](checks/RoamContext.integration.test.ts). Confirm only selected context reaches Codex and Claude fixtures. Denied projects and hidden blocks yield no new content. A locked Desktop graph cannot route to Cloud. Revocation blocks new reads without rewriting earlier messages. No live provider required. |
+| Desktop links | On a trusted click or keyboard activation, the paired device may ask the helper to open `roam://#/app/<graph>/page/<uid>` for the validated graph and exact UID. Test labeled links and citation actions. Reject invalid destinations and project-only tickets. Check inert rendering, unchanged HTTPS links, browser fallback on launch failure and no shell invocation. Keep Markdown sanitization and desktop URL restrictions intact. |
+| Packaged app | For the migration, exercise Linux 6504, 6640 and the intended upgrade if different. Exercise signed Apple silicon v0.1.16 and v0.1.17 natively for shared releases. Verify scoped lint, types, translations, asset integrity, launch, reload, [Settings and pairing](checks/settings.cjs), lost approval response, project exclusions, same-tag rollback and bundled recovery. Record missing native evidence explicitly. |
+
+Use a disposable graphical account with synthetic graphs and isolated credentials for each full rehearsal. Run the [existing staging commands](README.md#verify-a-change) in that account.
+
+```bash
+./install.sh --check
+./install.sh --prepare-only
+./nightly.sh status
+```
+
+Keep automatic activation off in the test account. Never change the user’s update mode to make staging work. Record the connector revision, upstream tag and SHA, platform, elapsed times, disk use, suite names and counts, build count, artifact ID and packaged result. Report fixture results separately from real desktop or graph checks.
+
+### Deployment and recovery
+
+1. Offer development tooling first. Selecting its URL is optional. To leave development, save drafts, reselect the verified managed folder in **View → Use Custom Frontend** or choose **Restore Bundled Frontend**, then stop the development server.
+2. For an authorized installation, preserve the working checkout, known-good same-tag build, helper identity, keyring entries, access rules and schedule. Install from a permanent checkout. Recheck the installed version immediately before publication. Promote only after complete verification. If the version changed, keep the candidate staged and resolve the new tag.
+3. Run `./roam.sh status` and `./nightly.sh verify-live <exact-tag>`. This verifies the managed files. [T3 watches the root index][thin-watcher] while [Roam switches a version pointer](updates/publish.py). Offer a deliberate reload for a same-version update. Never force a reload for another tag. In the test profile, check the running window’s `data-roam-build` and `data-roam-version` against the receipt, then verify Settings and allowed and excluded projects.
+4. On failure, follow [Linux recovery](SETUP.md#when-a-nightly-changes) or [Mac recovery](SETUP.md#manual-checks-and-recovery-on-the-mac). Use `./nightly.sh rollback <exact-tag>` only with a verified previous build for the running tag. Otherwise restore bundled T3. Reselect the managed folder after recovery. Frontend rollback leaves the helper installed. Restore a compatible helper separately if required, without re-pairing or widening access.
+
+### Progress and decisions for the T3 frontend
+
+#### Frontend implementation results
+
+**December 23, 2026 · local Linux x86-64.** Codex retained both commits above in order. The connector still builds T3 web and uses its desktop bridge. One reviewed integration recipe per baseline supplies the upstream edits. Development and releases consume the same mapped files. Neither workflow changes an installed T3 binary.
+
+- **FE-02.** Filtering to web alone left the launcher without `@effect/platform-node`. Adding the scripts workspace installed 33 of 57 projects (1,067 packages on 6504). A fresh `./dev.sh check` took 40.94 s, including downloads. The next took 2.12 s. Both ran 11 tests. One cache occupied 4.9 GiB after serving the desktop. Another trial using a 6640 version fixture caught unstaged translations. The launcher now records the merged catalogs before detecting later edits.
+- **Live edits.** A disposable, network-isolated 6504 AppImage used the signed Vite server through `t3code://app`. The test supplied the matching CLI version and a temporary Settings fixture rendering the picker’s unavailable-helper message. Three successive changes to [Composer.tsx](frontend/roam/Composer.tsx) appeared in 1,279, 1,279 and 1,280 ms with the same window marker. These are observed times including locator polling. Vite refreshed the importing components. A deliberate reload then passed [pairing and project defaults](checks/settings.cjs) against a synthetic helper. A second command could not take the cache lock. Two separate connector checkouts passed the focused suite with distinct cache paths. With the usual port occupied, T3 selected another port and left the first listener running.
+- **FE-03.** Clean source checks passed on the eleven [trial tags](#december-22-source-trial), 6652, 6656, 6670, 6145, 6360, v0.1.16 and v0.1.17. The checks compared the expected changed paths, ran `git diff --check` and checked that the picker appeared once and the upstream secret dialog count was unchanged. On 6504 and 6640, the original two-build sequence passed with 314 and 333 tests. The three chat cases now run in [one connector suite](frontend/roam/RoamChat.browser.test.tsx). It uses T3’s own fake connection driver at import time with a line-specific lint exception. The helper transport is separately replaceable in tests. The upstream ChatView suite stays untouched.
+- **FE-04.** The offline phase builds once with the final asset base. [The inventory](updates/assets.py) records each output file before checks. [Staging](updates/publish.py) compares the post-test files, then checks the copy. Verification binds the recipe, upstream commit, lockfiles, mapped modules and tests. The build ID includes the unique job log name so a fresh attempt cannot collide with files left before an interrupted switch. Reusing a verified result keeps its existing ID.
+- **FE-05.** The eleven-release fixture scheduled zero builds for an unchanged installed match and one for a missing one. It also covered a skipped tag becoming installed and explicit advance preparation. The local suites passed 23 helper tests, 33 development and updater tests, and 16 installer and Mac fixture tests. These included existing grants and exclusions, retry backoff, blocked jobs, stale evidence, changed assets, rollback, managed loader protection, lock contention and timer ownership.
+
+**Packaged Linux evidence for [`1177eac`](https://github.com/harpreetchima/roam-chat-context/commit/1177eac9a8be52e33d210c1cf2a3da90db856fa3).** Each disposable staging run used the same verified input digest (`3c901bd80b08` prefix), a clean upstream checkout, a shared dependency download cache and its own updater state. Each passed 23 helper tests, five profile checks, six offline replays, scoped lint and types, web type checking, translations, 13 web and shared suites, and launch, pairing and reload of the staged build in the digest-checked AppImage. Timings include parallel runs and are examples only. The table gives SHA-256 prefixes for the build and its local verification log. Raw logs stay local.
+
+| Nightly | T3 commit | Web and shared tests | One web build | Stage and verify | Build ID | Log digest |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| [6504](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261220.6504) | [`67ee179b5b`](https://github.com/pingdotgg/t3code/tree/67ee179b5bcfe8d8110bb62283f41c4f1304204d) | 314 | 16.09 s | 2m 26.5s | `62f4606bf793` | `f392645c54d0` |
+| [6640](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261222.6640) | [`dae274ea78`](https://github.com/pingdotgg/t3code/tree/dae274ea78fb8dec8b156846eb5f3685ebf1001e) | 333 | 16.56 s | 2m 36.0s | `a1b3d145000c` | `04a5521c84da` |
+| [6670](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261223.6670) | [`5af8b66ed9`](https://github.com/pingdotgg/t3code/tree/5af8b66ed9dac8aebff33296b86fed2af09971b7) | 334 | 15.79 s | 2m 47.1s | `8ce82ca43170` | `ca0cae2a9f29` |
+
+**Recovery.** A repeat 6504 stage reported `Already verified` and created no build log. In a temporary managed folder, `auto` retained the earlier same-tag build `117eb87a4a71`, `verify-live` identified the new build and `check --dry-run` returned an empty queue. In disposable copies, the packaged desktop loaded the previous build with a broken current pointer and returned to bundled T3 without a pointer. Explicit rollback restored the previous ID and held the job for review.
+
+**Limits.** Native Apple silicon installation, Keychain, signed desktop tests and upgrades on each pinned stable release still need verification for this revision. The Linux checks used disposable desktop profiles, simulated service management and synthetic graph and provider data. They did not exercise a live provider, personal graph or an in-place service upgrade. The source check for T3’s secrets dialog verifies placement only.
+
+#### Verification evidence
+
+**December 22, 2026.** Codex checked the installed 6504 connector at `1366352`. The local manifest identified build `ffd897c1e650` (prefix) and verification log SHA-256 `6f6f7692e0fd5a41af4fa3d2cbabcb0b4f1df91087bc6028c31b87cf09737635`. The timings above come from that log. It records 23 helper tests, six replays and 314 web and shared tests after the link change. The [verification script at that revision](https://github.com/harpreetchima/roam-chat-context/blob/136635264839635fa599d676d3abda273c253f8e/checks/verify.sh) selected 12 files. The separate packaged log records a matching boot, pairing, Settings and reload. The [earlier Mac results](#implementation-results) predate both local commits.
+
+#### December 22 source trial
+
+Codex tested the installed recipe and a temporary variation against clean T3 tags. The installed recipe passed source preparation on 6504 and 6517. Each later tag stopped at the composer. Moving the picker alone exposed additional conflicts in trigger types, Settings imports and finally the chat test. The temporary recipe applied on all eleven tags after moving the picker and Settings import, narrowing the trigger change and extracting the chat tests.
+
+| Release prefix | Nightly suffixes checked |
+| --- | --- |
+| `v0.1.18-nightly.20261220.` | 6504, 6517, 6533, 6546 |
+| `v0.1.18-nightly.20261221.` | 6559, 6574, 6587 |
+| `v0.1.18-nightly.20261222.` | 6600, 6614, [6640][thin-target] |
+
+The 6504 patch covered 16 existing implementation files, 11 translation catalogs, three test files, the generated route tree and two dependency files. Twelve connector files were copied in. The trial used 31 patched files, a separate trigger edit and 13 connector files. The value was avoiding conflicts and owning the tests. The trial still touched the same number of implementation files. It did not install dependencies, type-check, build or run the revised frontend. Reconstruct it from FE-03 before relying on it.
+
+**December 23, 2026.** Harpreet requested a development plan and preservation of newer changes. Codex rechecked the sources, release records and open contributions. Captains has changed since the trial. Its [current installer][thin-captains] filters dependencies and allows an older frontend. The implementation retains our exact-version policy.
+
+### References
+
+- [Connector main at review][thin-main], [earlier integration results](#implementation-results), [release history](#progress-and-decisions) and [source archive policy](scripts/check-release.py).
+- [T3 desktop guide][thin-guide], [6504 development guide][thin-dev], [desktop plugin][thin-plugin], [desktop folder watcher][thin-watcher] and [context schema][thin-records].
+- [Captains at the December 22 comparison](https://github.com/SoulSniper-V2/captains/blob/b46a8c34296f6d3b4403e7816d583cbe12f1ce39/install.sh#L32-L66) and [the revised installer][thin-captains].
+
+[thin-main]: https://github.com/harpreetchima/roam-chat-context/tree/ad434adfb8050db9001dc284d820d0bd41eaf02a
+[thin-pr11]: https://github.com/harpreetchima/roam-chat-context/pull/11
+[thin-pr9]: https://github.com/harpreetchima/roam-chat-context/pull/9
+[thin-pr10]: https://github.com/harpreetchima/roam-chat-context/pull/10
+[thin-pr8]: https://github.com/harpreetchima/roam-chat-context/pull/8
+[thin-pr14]: https://github.com/harpreetchima/roam-chat-context/pull/14
+[thin-pr15]: https://github.com/harpreetchima/roam-chat-context/pull/15
+[thin-i12]: https://github.com/harpreetchima/roam-chat-context/issues/12
+[thin-i13]: https://github.com/harpreetchima/roam-chat-context/issues/13
+[thin-guide]: https://t3.codes/docs/custom-frontends
+[thin-base]: https://github.com/pingdotgg/t3code/tree/67ee179b5bcfe8d8110bb62283f41c4f1304204d
+[thin-target]: https://github.com/pingdotgg/t3code/tree/dae274ea78fb8dec8b156846eb5f3685ebf1001e
+[thin-rules]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/AGENTS.md
+[thin-dev]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/docs/operations/00_development.md#running-dev-servers
+[thin-checks]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/docs/operations/00_development.md#checks
+[thin-runner]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/scripts/dev-runner.ts#L3-L26
+[thin-plugin]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/apps/web/vite/desktopFrontend.ts#L48-L65
+[thin-watcher]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/apps/desktop/src/app/DesktopCustomFrontend.ts#L60-L102
+[thin-records]: https://github.com/pingdotgg/t3code/blob/67ee179b5bcfe8d8110bb62283f41c4f1304204d/packages/contracts/src/composerContext.ts#L276-L310
+[thin-dialog]: https://github.com/pingdotgg/t3code/blob/dae274ea78fb8dec8b156846eb5f3685ebf1001e/apps/web/src/components/chat/ChatComposer.tsx#L5561-L5572
+[thin-captains]: https://github.com/SoulSniper-V2/captains/blob/6a129af62139f0116770d277aa47dd37b46b3a64/install.sh#L101-L138
+[thin-older]: https://github.com/SoulSniper-V2/captains/blob/6a129af62139f0116770d277aa47dd37b46b3a64/install.sh#L114-L125
+
+---
+
 # Simpler T3 setup, encrypted Roam graphs and T3 v0.1.17 for Mac
 
 Implemented and tested · Unreleased
@@ -420,6 +717,10 @@ Run `node --test helper/*.test.ts` and `/usr/bin/python3 -B -m unittest discover
 The user chooses when to install and trust the folder. Keep a verified installation available until the replacement passes. The frontend updater never upgrades T3 itself. Restore bundled T3 through the desktop menu if needed. Stop scheduled builds independently of the credential helper. Revoking keys and deleting data are separate decisions.
 
 ### Progress and decisions
+
+**Roam Desktop links.** T3 filters custom URL schemes during Markdown sanitization and again in the desktop shell. The web patch records a validated graph name and UID as Markdown node data before sanitization. It leaves both URL policies intact. A trusted click or keyboard activation calls the paired helper, which validates both fields, builds the fixed `roam://#/app/<graph>/page/<uid>` destination and runs `gio open` on Linux or `open` on macOS without a shell. Navigation reads no graph content and grants no project access. Roam Desktop controls access to the destination. The additional Markdown parser change brings the patch to 33 upstream files plus 12 connector files.
+
+**Linux Nightly 6504.** The [6504 patch](patches/t3code-v0.1.18-nightly.20261220.6504-settings.1.patch) targets [67ee179](https://github.com/pingdotgg/t3code/commit/67ee179b5bcfe8d8110bb62283f41c4f1304204d). It preserves the upstream `/fork` command, provider skill types, read-aloud offsets and workspace dependency versions. Reference tests use the shared composer mentions module. [Source selection](updates/source.py) keeps earlier builds on their previous baselines. A clean Linux preparation passed 313 web tests, 23 helper tests and six provider replays. The packaged AppImage loaded and reloaded the exact build, paired a disposable profile and checked project access with synthetic graphs.
 
 **December 19, 2026 · [0.11.0](CHANGELOG.md).** [PR #1](https://github.com/harpreetchima/roam-chat-context/pull/1) records the verification results for Apple silicon with T3 stable v0.1.16 and Linux x86-64 with T3 Nightly 6373.
 

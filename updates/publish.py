@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import assets as web_assets
 from build import regular
 from source import MAC_TAGS, ROOT, SHA, TAG, Quarantine, Review, digest, parse
 
@@ -102,20 +103,12 @@ def initialize(folder, *, upgrade=False):
 
 
 def inventory(root):
-    if root.resolve() != root or not root.is_dir():
-        raise Review("Unsafe artifact root")
-    assets = {}
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            raise Review("Artifact contains a link")
-        if path.is_dir():
-            continue
-        rel = str(path.relative_to(root))
-        if path.stat().st_nlink != 1 or not path.is_file():
-            raise Review("Artifact contains a non-regular or shared file")
-        if rel != "connector.json":
-            assets[rel] = digest(path)
-    return assets
+    try:
+        files = web_assets.inventory(root)
+    except ValueError as error:
+        raise Review(str(error)) from error
+    files.pop("connector.json", None)
+    return files
 
 
 def verify(folder, tag, record):
@@ -155,6 +148,8 @@ def stage(folder, work, info):
         or (dist / "connector.json").exists()
     ):
         raise Review("Unexpected web build layout")
+    if files != parse(regular(work, ".git/web-assets.json").read_text()):
+        raise Quarantine("Web assets changed during verification")
     entry = (dist / "index.html").read_text()
     prefix = "/builds/" + ident + "/"
     if (

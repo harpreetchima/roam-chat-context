@@ -24,6 +24,7 @@ if [[ -n "${ROAM_ISOLATED_TESTS:-}" ]];then
   python3 "$root/updates/favicon.py"
 fi
 vp test run packages/contracts/src/composerContext.test.ts packages/shared/src/composerContextReferences.test.ts \
+  apps/web/src/roam/RoamChat.browser.test.tsx \
   apps/web/src/{roam/references,composer-logic,lib/composerContextRecords}.test.ts \
   apps/web/src/components/settings/{settingsSearch.test.ts,SettingsSidebarNav.composition.browser.test.tsx} \
   apps/web/src/components/{ChatView.logic,chat/queuedMessageEdit}.test.ts \
@@ -31,10 +32,4 @@ vp test run packages/contracts/src/composerContext.test.ts packages/shared/src/c
 if [[ -n "${ROAM_ISOLATED_TESTS:-}" ]];then
   cp "${TMPDIR:-/tmp}/roam-vite.config.ts" apps/web/vite.config.ts
   trap - EXIT
-fi
-cd apps/web
-if [[ -n "${ROAM_BUILD_ID:-}" ]];then
-  vp build --base "/builds/$ROAM_BUILD_ID/"
-else
-  vp build
 fi

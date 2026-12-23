@@ -112,17 +112,30 @@ Use `[[` to search page titles. Results from different graphs appear together. T
 
 Click a resolved reference in a reply to **Copy text**, **Copy reference** or **Open in Roam**. **Current in Roam** marks text fetched for display after the reply finished. That lookup leaves the model’s earlier input unchanged.
 
+**Open in Roam** and labeled links such as `[Venue notes](roam://#/app/Demo/page/TEST-0001)` open the exact page or block in Roam Desktop. Use the graph name and the destination’s UID, including for blocks. This works for Cloud graphs too. The paired helper asks your operating system to open the link when you click it. If the request fails, choose **Open in browser** to use the web version. Ordinary HTTPS links keep their usual behavior.
+
 ## Updates, recovery and removal
 
-Run `./nightly.sh check` on either platform. On macOS this checks only the installed stable build. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. You control when T3 itself updates.
+Run `./nightly.sh check` to check the **installed** T3 version. Checks are manual on macOS. On Linux, `./nightly.sh install 03:00` enables daily checks at 3 AM local time. The timer skips other releases. You can [prepare a specific Linux upgrade](SETUP.md#control-updates) before updating T3 yourself.
 
 If the interface stops loading, choose **View → Restore Bundled Frontend**. This clears the folder selection. Follow [Mac recovery](SETUP.md#manual-checks-and-recovery-on-the-mac) or [Linux recovery](SETUP.md#when-a-nightly-changes) before selecting the folder again.
 
 - [Check a connection](SETUP.md#check-a-connection-without-sending-a-message), [change the Linux schedule](SETUP.md#control-updates) or [remove the helper and credentials](SETUP.md#data-and-removal).
 - See the [changelog](CHANGELOG.md), [implementation results](DESIGN.md#implementation-results) and [release history](DESIGN.md#progress-and-decisions).
-- To contribute, find the component below and [verify your change](#verify-a-change). Changes to the composer, permissions or patches also need a full build.
+- To contribute, [start the development frontend](#edit-the-frontend) and [check your change](#verify-a-change).
 
 ## Technical reference
+
+### Edit the frontend
+
+Use a separate clone of this repository. For web work you need Git, Node.js 24 or newer, npm, Python 3.11+ with PyYAML and a [supported T3 desktop](#before-you-start). The Mac virtual environment above works. Leave your permanent installation in place.
+
+1. Run `./dev.sh`. The first run fetches the matching T3 source and installs the web and launcher dependencies. Subsequent runs reuse a private [development cache](SETUP.md#development-cache).
+2. Confirm the printed version matches **About T3 Code**. Save your drafts. In **View → Use Custom Frontend…**, paste Vite’s **Local** URL. Compare the fingerprint with the terminal before choosing **Trust and Use**. Only trust code you would run with access to your desktop and conversations.
+3. Edit [the picker](frontend/roam/Composer.tsx), [Settings](frontend/components/settings/RoamSettings.tsx) or another [frontend module](frontend/). Save to see changes in T3. T3 supplies the backend. Graph reads still require the separately authorized helper.
+4. Save drafts and select your managed folder again or choose **Restore Bundled Frontend**. Then press Ctrl+C in the terminal.
+
+The launcher runs no production build or release checks. It leaves your services, saved frontend choice and verified builds alone. Selecting a URL in T3 changes the saved choice.
 
 ### Where to make changes
 
@@ -138,7 +151,9 @@ If the interface stops loading, choose **View → Restore Bundled Frontend**. Th
 
 ### Verify a change
 
-Run these checks from a separate development checkout after the platform prerequisites above. `npm ci` replaces its dependency directory. Use `.venv/bin/python3` on macOS or `/usr/bin/python3` on Linux.
+For reference handling, stop the development server and run **`./dev.sh check`**. It prepares the same checkout and runs only [the reference tests](frontend/roam/references.test.ts). It exits without starting the desktop.
+
+Choose other tests by the code you changed. For helper tests, run `npm ci` once or after the lockfile changes. It replaces the dependency directory in this checkout. Use `.venv/bin/python3` on macOS or `/usr/bin/python3` on Linux.
 
 ```bash
 npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
@@ -155,7 +170,7 @@ fi
 
 The helper tests use synthetic graphs and an in-memory keyring. Python tests cover update selection, desktop verification, recovery and simulated service management. The archive check inspects committed files and metadata. Use `--staged` for the Git index. Review the archive and author identities before sharing.
 
-For the full build, run `./install.sh --prepare-only` from the checkout root in a fresh test account. It downloads dependencies and runs [frontend checks](checks/verify.sh), [provider replays](checks/RoamContext.integration.test.ts) and a disposable desktop launch and reload. Both platforms exercise [Settings and pairing](checks/settings.cjs). macOS also tests same-version rollback and bundled recovery. It uses synthetic data and sends no live model requests.
+For release verification, run `./install.sh --prepare-only` from the checkout root in a fresh test account. It downloads dependencies and runs [frontend checks](checks/verify.sh), [provider replays](checks/RoamContext.integration.test.ts) and a disposable desktop launch and reload. One web build generates routes and assets at the final URL. Staging rejects any file changed by later checks. Both platforms exercise [Settings and pairing](checks/settings.cjs). macOS also tests same-version rollback and bundled recovery. It uses synthetic data and sends no live model requests.
 
 Look for **Prepared only**. The build is staged without enabling services or switching the user's frontend. For failures, `./nightly.sh status` shows the build state and log path. See [source checks](SETUP.md#source-checks) for the separate macOS Keychain test.
 
