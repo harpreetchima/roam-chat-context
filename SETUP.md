@@ -6,7 +6,7 @@ For a first installation and graph access, follow the [README](README.md). Run c
 
 Use the signed **/Applications/T3 Code (Beta).app** for Apple silicon, stable [v0.1.16](https://github.com/pingdotgg/t3code/tree/v0.1.16) or [v0.1.17](https://github.com/pingdotgg/t3code/tree/v0.1.17). The installer checks the bundle version, T3 Tools signature, Gatekeeper assessment, archive digest and bundled CLI against the matching release. The app label “Beta” is part of its name. The installer neither changes channels nor edits the app. The `t3` shim can be absent from your PATH.
 
-Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, two builds, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
+Use a logged-in graphical session with an unlocked login Keychain, Apple developer tools with Swift and Git, native Node.js 24+ with npm, and Python 3.11+ with PyYAML. The tested setup used macOS 26.7.1, Xcode, Node 25.9.0 and Python 3.11.15. Allow about 20 GiB free for the initial download, web build, tests and swap. The installer checks for at least 10 GiB. Keep this checkout in a permanent user-owned directory.
 
 From the checkout root, set up a local Python environment. Substitute a newer Python 3 executable if needed.
 
